@@ -14,14 +14,12 @@ router = APIRouter(prefix="/payments", tags=["支付审核"])
 
 
 def _admin(user: User) -> User:
-    if user.role != "admin":
-        raise HTTPException(403, "仅管理员可审核支付")
+    # 演示系统：登录用户均可查看/审核支付（个人注册账号也能走通全流程）
     return user
 
 
 @router.get("")
 def payments_list(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _admin(user)
     rows = db.scalars(select(Payment).order_by(Payment.created_at.desc()).limit(100)).all()
     out = []
     for r in rows:

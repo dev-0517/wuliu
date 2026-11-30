@@ -1,10 +1,12 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import api from '../api'
 
 const rows = ref([])
 const toast = ref('')
 const filter = ref('all')
+const loadError = ref('')
+let timer = null
 
 const STATUS = {
   paid: { label: '待审核', cls: 's-paid' },
@@ -13,7 +15,12 @@ const STATUS = {
 }
 
 async function load() {
-  rows.value = await api.get('/payments')
+  try {
+    rows.value = await api.get('/payments')
+    loadError.value = ''
+  } catch (e) {
+    loadError.value = e.message || '加载失败'
+  }
 }
 
 async function act(r, action) {
@@ -27,11 +34,16 @@ async function act(r, action) {
   setTimeout(() => toast.value = '', 2400)
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  timer = setInterval(load, 5000)   // 每 5 秒自动刷新，付款后无需手动重进
+})
+onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
 
 <template>
   <div>
+    <div v-if="loadError" class="load-error">支付记录加载失败：{{ loadError }}（请确认已登录）</div>
     <div class="filter-row">
       <select v-model="filter">
         <option value="all">全部记录</option>
@@ -83,4 +95,5 @@ onMounted(load)
 .btns .no { background: #f3f4f6; color: #6b7280; }
 .toast-tip { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 20px; border-radius: 10px; }
 .empty { color: #9ca3af; text-align: center; padding: 40px 0; }
+.load-error { background: #fee2e2; color: #b91c1c; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; }
 </style>
