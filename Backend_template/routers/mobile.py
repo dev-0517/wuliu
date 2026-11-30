@@ -139,13 +139,20 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
         .order_by(Order.created_at.desc()).limit(50)
     ).all()
     out = []
+    ids = [o.id for o in rows]
+    paid_ids = set(db.scalars(select(Payment.order_id).where(
+        Payment.order_id.in_(ids), Payment.status.in_(["paid", "approved"]))).all()) if ids else set()
     for o in rows:
         role = "收件" if o.receiver_phone in phones else "寄件"
+        pid_m = re.search(r"#(\d+)", o.remark or "")
+        prod = db.get(Product, int(pid_m.group(1))) if pid_m else None
         out.append({
             "id": o.id, "order_no": o.order_no, "goods": o.goods,
             "status": o.status, "status_label": STATUS_LABEL.get(o.status, o.status),
             "sender_address": o.sender_address, "receiver_address": o.receiver_address,
             "weight_kg": float(o.weight_kg), "role": role,
+            "payable": bool(prod), "paid": o.id in paid_ids,
+            "amount": float(prod.price) if prod else 0.0,
             "created_at": o.created_at.strftime("%m-%d %H:%M"),
         })
     return out
@@ -208,44 +215,55 @@ def nearby(lat: float = 30.28, lon: float = 120.15, db: Session = Depends(get_db
 
 
 # ---------- 支付（扫码收款 + 后台审核） ----------
+def _mall_amount(db: Session, order: Order) -> float:
+    """商城单金额取商品价格（remark 带 #pid）；寄件单不在线支付。"""
+    m = re.search(r"#(\d+)", order.remark or "")
+    if not m:
+        return 0.0
+    p = db.get(Product, int(m.group(1)))
+    return float(p.price) if p else 0.0
+
+
+def _ensure_not_paid(db: Session, oid: int):
+    dup = db.scalar(select(Payment).where(
+        Payment.order_id == oid, Payment.status.in_(["paid", "approved"])))
+    if dup:
+        raise HTTPException(409, "该订单已提交过付款，请等待审核或查看支付记录")
+
+
 @router.post("/pay/{oid}")
 def pay(oid: int, payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """选择微信/支付宝支付：返回对应收款码，生成支付记录，等待管理员审核。"""
+    """选择支付方式：仅返回收款码与金额，不生成支付记录（用户确认付款后才生成）。"""
     order = _own_order(db, oid, user)
     method = payload.get("method", "wechat")
     if method not in ("wechat", "alipay"):
         raise HTTPException(400, "支付方式仅支持 wechat / alipay")
-    # 金额取商品价格（商城单 remark 带 #pid）；寄件单不在线支付
-    m = re.search(r"#(\d+)", order.remark or "")
-    amount = 0.0
-    if m:
-        p = db.get(Product, int(m.group(1)))
-        if p:
-            amount = float(p.price)
+    amount = _mall_amount(db, order)
     if amount <= 0:
         raise HTTPException(400, "该运单无需在线支付")
-    dup = db.scalar(select(Payment).where(
-        Payment.order_id == oid, Payment.status.in_(["paid", "approved"])))
-    if dup:
-        raise HTTPException(409, "该订单已有支付记录，请等待审核")
-    pay_rec = Payment(order_id=oid, user_id=user.id, method=method, amount=amount)
-    db.add(pay_rec)
-    db.commit()
-    db.refresh(pay_rec)
-    return {"ok": True, "payment_id": pay_rec.id, "amount": amount,
+    _ensure_not_paid(db, oid)
+    return {"ok": True, "amount": amount,
             "qr": "/static/pay/wechat_qr.jpg" if method == "wechat" else "/static/pay/alipay_qr.jpg",
             "message": "请扫码支付后点击「我已完成支付」"}
 
 
-@router.post("/pay-confirm/{payment_id}")
-def pay_confirm(payment_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """用户扫码付款后确认：记录进入「已付款待审核」状态。"""
-    rec = db.get(Payment, payment_id)
-    if not rec or rec.user_id != user.id:
-        raise HTTPException(404, "支付记录不存在")
-    if rec.status != "paid":
-        raise HTTPException(409, "该记录状态不允许重复确认")
-    return {"ok": True, "message": "支付记录已提交，管理员审核通过后将派发货物"}
+@router.post("/pay-confirm/{oid}")
+def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """用户声明已付款：此时才生成支付记录，进入「审核中」等待管理员确认到账。"""
+    order = _own_order(db, oid, user)
+    method = payload.get("method", "wechat")
+    if method not in ("wechat", "alipay"):
+        raise HTTPException(400, "支付方式仅支持 wechat / alipay")
+    amount = _mall_amount(db, order)
+    if amount <= 0:
+        raise HTTPException(400, "该运单无需在线支付")
+    _ensure_not_paid(db, oid)
+    rec = Payment(order_id=oid, user_id=user.id, method=method, amount=amount)
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return {"ok": True, "payment_id": rec.id,
+            "message": "支付记录已提交，管理员确认收款后将派发货物"}
 
 
 @router.get("/my-payments")

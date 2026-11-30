@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import get_db
-from models import Order, Payment, Track, User
+from models import Branch, Order, Payment, Track, User
 from security import current_user
 
 router = APIRouter(prefix="/payments", tags=["支付审核"])
@@ -50,10 +50,23 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
     order = db.get(Order, rec.order_id)
     if order:
         order.status = "picked"     # 审核通过 → 派发货物
+        # 自动定位揽件：根据货物发货仓生成揽收轨迹
         db.add(Track(order_id=order.id, status="picked",
-                     location="智慧商城前置仓", note="支付审核通过，货物已打包发出"))
+                     location=order.sender_address or "智慧商城前置仓",
+                     note="支付已确认，系统自动定位揽件，货物已揽收"))
+        # 根据收货地址自动匹配目的网点，生成运输轨迹
+        dest = next((b for b in db.scalars(select(Branch)).all()
+                     if b.city and b.city in (order.receiver_address or "")), None)
+        if dest:
+            db.add(Track(order_id=order.id, status="transit",
+                         location=f"{dest.city}·{dest.name}",
+                         note="根据收货地址自动规划路由，货物运输中"))
+        else:
+            db.add(Track(order_id=order.id, status="transit",
+                         location=order.receiver_address or "",
+                         note="根据收货地址自动规划路由，货物运输中"))
     db.commit()
-    return {"ok": True, "message": "已批准，货物派发中"}
+    return {"ok": True, "message": "已批准，系统已自动揽件并派发货物"}
 
 
 @router.post("/{pid}/reject")

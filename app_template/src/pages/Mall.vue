@@ -1,10 +1,14 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import api from '../api'
 
 const products = ref([])
 const toast = ref('')
 const buying = ref(0)
+const myOrders = ref([])
+
+// 待支付订单（取消过支付 / 未付款的商城单）
+const unpaidOrders = computed(() => myOrders.value.filter(o => o.payable && !o.paid))
 
 // 支付弹窗状态
 const payModal = ref(false)
@@ -23,6 +27,7 @@ const address = ref(localStorage.getItem('wuliu_address') || '')
 
 async function load() {
   products.value = await api.get('/mobile/products')
+  refreshPays()
 }
 onMounted(load)
 
@@ -48,13 +53,21 @@ async function submitBuy() {
   } catch (e) { toastMsg(e.message) } finally { buying.value = 0 }
 }
 
+// 从「待支付订单」重新进入支付页（取消过支付也不丢）
+function resumePay(o) {
+  payProduct.value = { name: o.goods }
+  payOrder.value = { order_id: o.id, amount: o.amount }
+  payStep.value = 'pick'
+  payModal.value = true
+}
+
 async function chooseMethod(m) {
   payMethod.value = m
   payBusy.value = true
   try {
     const data = await api.post(`/mobile/pay/${payOrder.value.order_id}`, { method: m })
     payQr.value = data.qr
-    payOrder.value = { ...payOrder.value, payment_id: data.payment_id, amount: data.amount }
+    payOrder.value = { ...payOrder.value, amount: data.amount }
     payStep.value = 'qr'
   } catch (e) { toastMsg(e.message) } finally { payBusy.value = false }
 }
@@ -62,14 +75,17 @@ async function chooseMethod(m) {
 async function confirmPaid() {
   payBusy.value = true
   try {
-    await api.post(`/mobile/pay-confirm/${payOrder.value.payment_id}`, {})
+    await api.post(`/mobile/pay-confirm/${payOrder.value.order_id}`, { method: payMethod.value })
     payStep.value = 'done'
     refreshPays()
   } catch (e) { toastMsg(e.message) } finally { payBusy.value = false }
 }
 
 async function refreshPays() {
-  try { myPays.value = await api.get('/mobile/my-payments') } catch { /* ignore */ }
+  try {
+    myPays.value = await api.get('/mobile/my-payments')
+    myOrders.value = await api.get('/mobile/my-orders')
+  } catch { /* ignore */ }
 }
 refreshPays()
 
@@ -101,6 +117,18 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
             {{ buying === p.id ? '下单中…' : '购买' }}
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- 待支付订单（取消过支付可从这里重新进入） -->
+    <div v-if="unpaidOrders.length" class="pays">
+      <div class="sec-head"><b>待支付订单</b></div>
+      <div v-for="o in unpaidOrders" :key="o.id" class="card pay-row">
+        <div>
+          <b>{{ o.goods }}</b>
+          <div class="muted">{{ o.order_no }} · {{ o.created_at }}</div>
+        </div>
+        <button class="buy" @click="resumePay(o)">去支付</button>
       </div>
     </div>
 

@@ -1,11 +1,12 @@
 from datetime import datetime
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from db import get_db
-from models import Order, Track, User
+from models import Order, Payment, Track, User
 from schemas import OrderDetail, OrderIn, OrderOut, Page, StatusIn, TrackOut
 from security import current_user, require_admin
 
@@ -96,6 +97,12 @@ def change_status(oid: int, payload: StatusIn, db: Session = Depends(get_db), _:
     obj = db.scalar(select(Order).where(Order.id == oid).options(selectinload(Order.tracks)))
     if not obj:
         raise HTTPException(404, "运单不存在")
+    # 商城单推进物流前，必须已有审核通过的收款记录（确认用户真实付款）
+    if payload.status in ("picked", "transit", "delivered") and re.search(r"商城下单 #\d+", obj.remark or ""):
+        approved = db.scalar(select(Payment).where(
+            Payment.order_id == oid, Payment.status == "approved"))
+        if not approved:
+            raise HTTPException(409, "该商城订单用户尚未完成付款（支付未审核通过），不能揽收/派发，请先在「支付审核」确认收款")
     obj.status = payload.status
     db.add(Track(order_id=obj.id, status=payload.status, location=payload.location, note=payload.note))
     db.commit()
