@@ -4,7 +4,7 @@ import re
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -322,6 +322,32 @@ def cancel_order(oid: int, user: User = Depends(current_user), db: Session = Dep
         pay_rec.reviewed_at = bj_now()
     db.commit()
     return {"ok": True, "message": "订单已取消"}
+
+
+# ---------- IP 定位兜底（HTTP 页面浏览器禁用精确定位时的服务端兜底） ----------
+@router.get("/ip-locate")
+def ip_locate(request: Request):
+    """按客户端公网 IP 免费库定位到城市级坐标，不依赖浏览器定位权限与 HTTPS。"""
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if not ip:
+        ip = request.client.host if request.client else ""
+    if not ip or ip.startswith(("10.", "192.168.", "172.16.", "172.17.", "172.18.", "172.19.",
+                                "172.2", "172.30.", "172.31.", "127.")):
+        return {"ok": False}
+    import json as _json
+    from urllib.request import urlopen
+    for url in (
+        f"http://ip-api.com/json/{ip}?lang=zh-CN&fields=status,city,lat,lon",
+        f"https://whois.pconline.com.cn/ipJson.jsp?ip={ip}&json=true",
+    ):
+        try:
+            with urlopen(url, timeout=4) as r:
+                d = _json.loads(r.read().decode("gbk" if "pconline" in url else "utf-8", "ignore"))
+            if d.get("status") == "success" and d.get("lat"):
+                return {"ok": True, "city": d.get("city", ""), "lat": d["lat"], "lon": d["lon"]}
+        except Exception:
+            continue
+    return {"ok": False}
 
 
 # ---------- 个人资料：头像 / 昵称 / 绑定 ----------
