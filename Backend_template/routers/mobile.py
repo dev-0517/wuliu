@@ -163,7 +163,8 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
                              location=o.sender_address or "",
                              note="超时未支付，订单自动取消"))
                 expired.append(o)
-            expire_in = None
+            else:
+                expire_in = remain
         out.append({
             "id": o.id, "order_no": o.order_no, "goods": o.goods,
             "status": o.status, "status_label": STATUS_LABEL.get(o.status, o.status),
