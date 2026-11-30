@@ -106,6 +106,7 @@ class Product(Base):
     color: Mapped[str] = mapped_column(String(20), default="#e0f2fe")  # 卡片底色
     stock: Mapped[int] = mapped_column(Integer, default=999)
     image: Mapped[str] = mapped_column(String(300), default="")        # 商品真实图片 URL
+    detail: Mapped[str] = mapped_column(Text, default="")              # 商品详细介绍
 
 
 class Payment(Base):

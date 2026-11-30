@@ -194,11 +194,13 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <span class="price d-price">¥{{ detail.price }}</span>
         </div>
         <p class="muted d-desc">{{ detail.desc }}</p>
-        <ul class="d-points">
-          <li>真实扫码付款，后台审核通过后立即派发</li>
-          <li>发货后可在「快递」页实时查看物流轨迹</li>
-          <li>支持微信 / 支付宝扫码支付</li>
-        </ul>
+        <div v-if="detail.detail" class="d-detail">
+          <b class="d-sec">商品介绍</b>
+          <p v-for="(para, i) in (detail.detail || '').split('\n').filter(x => x.trim())" :key="i" class="d-para">{{ para }}</p>
+        </div>
+        <div class="d-points">
+          <span class="d-tag">正品保障</span><span class="d-tag">发货可查</span><span class="d-tag">微信/支付宝</span>
+        </div>
         <button class="m-btn" @click="buyFromDetail">立即购买</button>
         <button class="ghost" @click="detail = null">关闭</button>
       </div>
@@ -311,5 +313,9 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .d-name { font-size: 16px; }
 .d-price { font-size: 20px; }
 .d-desc { text-align: left; margin: 6px 0 10px; }
-.d-points { text-align: left; margin: 0 0 16px; padding-left: 18px; color: #6b7280; font-size: 13px; line-height: 2; }
+.d-detail { text-align: left; margin-bottom: 12px; }
+.d-sec { display: block; font-size: 14px; margin-bottom: 6px; }
+.d-para { font-size: 13px; color: #4b5563; line-height: 1.8; margin-bottom: 8px; }
+.d-points { display: flex; gap: 8px; margin-bottom: 16px; }
+.d-tag { background: #f0f5ff; color: #2563eb; font-size: 12px; padding: 4px 10px; border-radius: 6px; }
 </style>

@@ -34,24 +34,39 @@ STATUS_LABEL = {
 PAY_TIMEOUT_SEC = 600
 
 DEMO_PRODUCTS = [
-    {"name": "智能快递柜月卡", "emoji": "🗄️", "desc": "专属格口随时取件", "price": 9.9, "color": "#e0f2fe", "image": "/static/products/p1.jpg"},
-    {"name": "加厚气泡膜 10m", "emoji": "🧼", "desc": "寄快递防震必备", "price": 12.5, "color": "#fef9c3", "image": "/static/products/p2.jpg"},
-    {"name": "物流行业模型摆件", "emoji": "🚚", "desc": "经典干线卡车 1:64", "price": 68.0, "color": "#fce7f3", "image": "/static/products/p3.jpg"},
-    {"name": "保温生鲜箱 25L", "emoji": "🧊", "desc": "生鲜运输锁冷 48h", "price": 39.9, "color": "#dbeafe", "image": "/static/products/p4.jpg"},
-    {"name": "便携电子秤 50kg", "emoji": "⚖️", "desc": "寄件称重不踩坑", "price": 25.0, "color": "#dcfce7", "image": "/static/products/p5.jpg"},
-    {"name": "行李寄存袋 加厚", "emoji": "👜", "desc": "搬家寄存两相宜", "price": 15.8, "color": "#fde8e8", "image": "/static/products/p6.jpg"},
-    {"name": "全局定位追踪器", "emoji": "📍", "desc": "贵重货物实时查", "price": 89.0, "color": "#ede9fe", "image": "/static/products/p7.jpg"},
-    {"name": "纸箱打包套装 x20", "emoji": "📦", "desc": "五层加厚 各规格", "price": 29.9, "color": "#ffedd5", "image": "/static/products/p8.jpg"},
+    {"name": "智能快递柜月卡", "emoji": "🗄️", "desc": "专属格口随时取件", "price": 9.9, "color": "#e0f2fe", "image": "/static/products/p1.jpg",
+     "detail": "智能快递柜月卡是面向社区用户的自助取件服务卡，开通后一个月内可享受专属格口优先分配。\n\n快件到达网点后直接入柜，系统自动发送取件码到您的手机，24 小时随时取件，不怕错过派送电话。适合上班族和学生党，再也不用为快递放门口丢失而担心。"},
+    {"name": "加厚气泡膜 10m", "emoji": "🧼", "desc": "寄快递防震必备", "price": 12.5, "color": "#fef9c3", "image": "/static/products/p2.jpg",
+     "detail": "加厚气泡膜每卷 10 米长、50 厘米宽，气泡直径 1 厘米、加厚 30%。\n\n用于包裹易碎品（玻璃杯、化妆品、电子产品等），缓冲抗震效果比普通气泡膜更强，反复缠绕不易破。剪裁自由，家庭搬家、网店发货、寄快递都能用，是防震包装的必备材料。"},
+    {"name": "物流行业模型摆件", "emoji": "🚚", "desc": "经典干线卡车 1:64", "price": 68.0, "color": "#fce7f3", "image": "/static/products/p3.jpg",
+     "detail": "1:64 比例经典干线牵引卡车合金模型，车头、货柜可分离，车轮带减震结构。\n\n采用锌合金压铸工艺，驾驶室细节、车灯、涂装logo均按真实干线卡车还原，配有透明展示底座。既是物流人情怀收藏，也是书桌、办公室的个性摆件，送礼自用都合适。"},
+    {"name": "保温生鲜箱 25L", "emoji": "🧊", "desc": "生鲜运输锁冷 48h", "price": 39.9, "color": "#dbeafe", "image": "/static/products/p4.jpg",
+     "detail": "25 升容量保温生鲜箱，采用食品级 PP 内胆 + 加厚 PU 保温层，配合冰袋可实现 48 小时锁冷。\n\n箱体密封防水，承重 20kg，适合运输水果、海鲜、肉类、乳制品等生鲜货物。盖子带扣锁设计，堆叠运输不滑落，是生鲜电商和冷链配送的理想选择。"},
+    {"name": "便携电子秤 50kg", "emoji": "⚖️", "desc": "寄件称重不踩坑", "price": 25.0, "color": "#dcfce7", "image": "/static/products/p5.jpg",
+     "detail": "便携电子手提秤，量程 0.01-50kg，精度 10 克，LCD 液晶夜显屏。\n\n寄件前先称一称，运费心里有数，避免超重补差价。机身仅手掌大小，自带钢钩和提带，可称行李箱、包裹、快递，出差旅行也能用来防超重。一键清零、自动关机，纽扣电池供电耐用一年。"},
+    {"name": "行李寄存袋 加厚", "emoji": "👜", "desc": "搬家寄存两相宜", "price": 15.8, "color": "#fde8e8", "image": "/static/products/p6.jpg",
+     "detail": "加厚编织行李寄存袋，尺寸 60×40×30cm，容量约 70 升，承重 30kg。\n\n采用 1680D 牛津布加防水涂层，双拉链 + 侧提手 + 肩带三用设计。搬家装衣物被褥、车站寄存行李、仓库收纳杂物都适用，磨破包赔，可反复使用。"},
+    {"name": "全局定位追踪器", "emoji": "📍", "desc": "贵重货物实时查", "price": 89.0, "color": "#ede9fe", "image": "/static/products/p7.jpg",
+     "detail": "全局 GPS+北斗双模定位追踪器，火柴盒大小，内置 800mAh 电池续航 7 天。\n\n放入包裹或贴在贵重货物上，手机 APP 实时查看位置、轨迹回放，超出设定范围自动报警。支持电子围栏、低电提醒，SIM 卡流量内置免充值，贵重物品寄递的安心之选。"},
+    {"name": "纸箱打包套装 x20", "emoji": "📦", "desc": "五层加厚 各规格", "price": 29.9, "color": "#ffedd5", "image": "/static/products/p8.jpg",
+     "detail": "五层瓦楞加厚纸箱 20 只装，包含大中小三种规格（各 6-8 只），另附赠胶带 1 卷。\n\n五层瓦楞纸比普通三层纸箱抗压强度高 60%，堆码不塌陷。搬家打包、网店发货、寄快递都能用，按规格分类装箱更省心，整套入手比单买划算。"},
 ]
 
 
 def ensure_products(db: Session) -> None:
     if db.scalar(select(func.count()).select_from(Product)):
-        # 老数据回填商品图片（按名称匹配）
-        by_name = {p["name"]: p["image"] for p in DEMO_PRODUCTS}
+        # 老数据回填商品图片/详情（按名称匹配）
+        by_name = {p["name"]: p for p in DEMO_PRODUCTS}
         for row in db.scalars(select(Product)).all():
-            if not row.image and row.name in by_name:
-                row.image = by_name[row.name]
+            src = by_name.get(row.name)
+            if src:
+                changed = False
+                if not row.image and src["image"]:
+                    row.image = src["image"]; changed = True
+                if not row.detail and src.get("detail"):
+                    row.detail = src["detail"]; changed = True
+                if changed:
+                    db.add(row)
         db.commit()
         return
     for p in DEMO_PRODUCTS:
@@ -102,7 +117,7 @@ def products(db: Session = Depends(get_db)):
     rows = db.scalars(select(Product).order_by(Product.id)).all()
     return [{"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
              "price": float(p.price), "color": p.color, "stock": p.stock,
-             "image": p.image} for p in rows]
+             "image": p.image, "detail": p.detail} for p in rows]
 
 
 @router.post("/buy/{pid}")
