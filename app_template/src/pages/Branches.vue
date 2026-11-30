@@ -62,22 +62,6 @@ async function ipFallback() {
   load()
 }
 
-// 服务端 IP 定位兜底：免费 IP 库，任何环境都能出结果
-async function ipFallback() {
-  try {
-    const d = await api.get('/mobile/ip-locate')
-    if (d.ok) {
-      pos.value = [d.lon, d.lat]
-      if (d.city) city.value = d.city.replace(/市$/, '')
-      located.value = true
-      toastMsg('已按网络定位到 ' + city.value)
-    } else {
-      toastMsg('定位失败，已使用 ' + city.value + ' 市中心')
-    }
-  } catch { toastMsg('定位失败，已使用 ' + city.value + ' 市中心') }
-  load()
-}
-
 async function pickCity(name) {
   city.value = name
   pos.value = CITIES[name]
