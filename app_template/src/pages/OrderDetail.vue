@@ -37,7 +37,7 @@ onMounted(async () => {
       <!-- 物流进度条 -->
       <div class="card">
         <div class="big-status">
-          {{ { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常' }[order.status] }}
+          {{ { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常', cancelled: '已取消' }[order.status] }}
         </div>
         <div class="steps">
           <div v-for="(s, i) in STEPS" :key="s.key" class="step" :class="{ done: i <= stepIdx, cur: i === stepIdx }">

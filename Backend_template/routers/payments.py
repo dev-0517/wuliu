@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import bj_now, get_db
 from models import Branch, Order, Payment, Track, User
 from security import current_user
 
@@ -46,7 +46,7 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
     if rec.status != "paid":
         raise HTTPException(409, "该记录已处理过")
     rec.status = "approved"
-    rec.reviewed_at = datetime.now()
+    rec.reviewed_at = bj_now()
     order = db.get(Order, rec.order_id)
     if order:
         order.status = "picked"     # 审核通过 → 派发货物
@@ -78,6 +78,6 @@ def reject(pid: int, user: User = Depends(current_user), db: Session = Depends(g
     if rec.status != "paid":
         raise HTTPException(409, "该记录已处理过")
     rec.status = "rejected"
-    rec.reviewed_at = datetime.now()
+    rec.reviewed_at = bj_now()
     db.commit()
     return {"ok": True, "message": "已驳回"}

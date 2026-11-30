@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import bj_now, get_db
 from models import Branch, Order, Payment, Product, Track, User
 from routers.orders import next_order_no
 from schemas import OrderDetail, TrackOut
@@ -27,7 +27,11 @@ STATUS_LABEL = {
     "transit": "运输中",
     "delivered": "已签收",
     "exception": "异常",
+    "cancelled": "已取消",
 }
+
+# 商城单待支付超时（秒），超时自动取消
+PAY_TIMEOUT_SEC = 600
 
 DEMO_PRODUCTS = [
     {"name": "智能快递柜月卡", "emoji": "🗄️", "desc": "专属格口随时取件", "price": 9.9, "color": "#e0f2fe", "image": "/static/products/p1.jpg"},
@@ -142,19 +146,37 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
     ids = [o.id for o in rows]
     paid_ids = set(db.scalars(select(Payment.order_id).where(
         Payment.order_id.in_(ids), Payment.status.in_(["paid", "approved"]))).all()) if ids else set()
+    now = bj_now()
+    expired = []
     for o in rows:
         role = "收件" if o.receiver_phone in phones else "寄件"
         pid_m = re.search(r"#(\d+)", o.remark or "")
         prod = db.get(Product, int(pid_m.group(1))) if pid_m else None
+        payable = bool(prod)
+        # 商城单超过 10 分钟未支付 → 自动取消
+        expire_in = None
+        if payable and o.status == "pending" and o.id not in paid_ids:
+            remain = PAY_TIMEOUT_SEC - int((now - o.created_at).total_seconds())
+            if remain <= 0:
+                o.status = "cancelled"
+                db.add(Track(order_id=o.id, status="cancelled",
+                             location=o.sender_address or "",
+                             note="超时未支付，订单自动取消"))
+                expired.append(o)
+                continue
+            expire_in = remain
         out.append({
             "id": o.id, "order_no": o.order_no, "goods": o.goods,
             "status": o.status, "status_label": STATUS_LABEL.get(o.status, o.status),
             "sender_address": o.sender_address, "receiver_address": o.receiver_address,
             "weight_kg": float(o.weight_kg), "role": role,
-            "payable": bool(prod), "paid": o.id in paid_ids,
+            "payable": payable, "paid": o.id in paid_ids,
             "amount": float(prod.price) if prod else 0.0,
+            "expire_in": expire_in,
             "created_at": o.created_at.strftime("%m-%d %H:%M"),
         })
+    if expired:
+        db.commit()
     return out
 
 

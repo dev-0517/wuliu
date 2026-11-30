@@ -8,7 +8,21 @@ const buying = ref(0)
 const myOrders = ref([])
 
 // 待支付订单（取消过支付 / 未付款的商城单）
-const unpaidOrders = computed(() => myOrders.value.filter(o => o.payable && !o.paid))
+const unpaidOrders = computed(() => myOrders.value.filter(o => o.payable && !o.paid && o.status === 'pending'))
+
+// 待支付倒计时：10 分钟，超时后端自动取消
+const nowTs = ref(Date.now())
+setInterval(() => {
+  nowTs.value = Date.now()
+  if (unpaidOrders.value.some(o => o.expire_at && o.expire_at <= nowTs.value)) refreshPays()
+}, 1000)
+
+function remainSec(o) {
+  return o.expire_at ? Math.max(0, Math.ceil((o.expire_at - nowTs.value) / 1000)) : null
+}
+function fmtRemain(s) {
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
 
 // 支付弹窗状态
 const payModal = ref(false)
@@ -84,7 +98,9 @@ async function confirmPaid() {
 async function refreshPays() {
   try {
     myPays.value = await api.get('/mobile/my-payments')
-    myOrders.value = await api.get('/mobile/my-orders')
+    const now = Date.now()
+    myOrders.value = (await api.get('/mobile/my-orders'))
+      .map(o => o.expire_in != null ? { ...o, expire_at: now + o.expire_in * 1000 } : o)
   } catch { /* ignore */ }
 }
 refreshPays()
@@ -126,7 +142,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
       <div v-for="o in unpaidOrders" :key="o.id" class="card pay-row">
         <div>
           <b>{{ o.goods }}</b>
-          <div class="muted">{{ o.order_no }} · {{ o.created_at }}</div>
+          <div class="muted">{{ o.order_no }} · {{ o.created_at }}<template v-if="remainSec(o) !== null"> · <b class="cd">{{ fmtRemain(remainSec(o)) }}</b> 后自动取消</template></div>
         </div>
         <button class="buy" @click="resumePay(o)">去支付</button>
       </div>
@@ -214,6 +230,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .pay-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; }
 .pay-row b { font-size: 14px; }
 .right { text-align: right; }
+.cd { color: #dc2626; }
 .p-status { display: block; font-size: 12px; margin-top: 2px; }
 .p-status.paid { color: #b45309; }
 .p-status.approved { color: #16a34a; }
