@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """管理端支付审核：用户扫码付款后生成记录，管理员批准后派发货物。"""
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -46,7 +46,7 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
     if rec.status != "paid":
         raise HTTPException(409, "该记录已处理过")
     rec.status = "approved"
-    rec.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    rec.reviewed_at = datetime.now()
     order = db.get(Order, rec.order_id)
     if order:
         order.status = "picked"     # 审核通过 → 派发货物
@@ -65,6 +65,6 @@ def reject(pid: int, user: User = Depends(current_user), db: Session = Depends(g
     if rec.status != "paid":
         raise HTTPException(409, "该记录已处理过")
     rec.status = "rejected"
-    rec.reviewed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    rec.reviewed_at = datetime.now()
     db.commit()
     return {"ok": True, "message": "已驳回"}
