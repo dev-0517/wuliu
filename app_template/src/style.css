@@ -13,7 +13,7 @@ button { font: inherit; border: none; cursor: pointer; }
 input, select, textarea { font: inherit; border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; width: 100%; outline: none; background: #fff; }
 input:focus, textarea:focus { border-color: #2563eb; }
 
-.page { padding: 12px 12px calc(64px + env(safe-area-inset-bottom)); }
+.page { max-width: 480px; margin: 0 auto; padding: 12px 12px calc(64px + env(safe-area-inset-bottom)); }
 
 /* 顶部蓝底头部 */
 .hero {
@@ -62,7 +62,9 @@ input:focus, textarea:focus { border-color: #2563eb; }
 /* 底部 TabBar */
 .tabbar {
   position: fixed;
-  left: 0; right: 0; bottom: 0;
+  left: 50%; transform: translateX(-50%);
+  width: 100%; max-width: 480px;
+  bottom: 0;
   background: #fff;
   border-top: 1px solid #e5e7eb;
   display: flex;
@@ -82,7 +84,7 @@ input:focus, textarea:focus { border-color: #2563eb; }
 /* 表单弹层 */
 .sheet-mask { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 40; display: flex; align-items: flex-end; }
 .sheet {
-  width: 100%;
+  width: 100%; max-width: 480px; margin: 0 auto;
   background: #fff;
   border-radius: 16px 16px 0 0;
   padding: 18px 16px calc(20px + env(safe-area-inset-bottom));

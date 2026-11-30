@@ -163,7 +163,8 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .p-status.rejected { color: #dc2626; }
 .mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 50; }
 .sheet {
-  width: 100%; background: #fff; border-radius: 18px 18px 0 0;
+  width: 100%; max-width: 480px; margin: 0 auto;
+  background: #fff; border-radius: 18px 18px 0 0;
   padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
 }
 .sheet h3 { margin-bottom: 6px; text-align: center; }

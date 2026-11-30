@@ -220,7 +220,7 @@ function toastMsg(msg) {
   box-shadow: 0 2px 10px rgba(31,41,55,.06);
 }
 .mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 50; }
-.sheet { width: 100%; background: #fff; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); }
+.sheet { width: 100%; max-width: 480px; margin: 0 auto; background: #fff; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); }
 .sheet h3 { margin-bottom: 12px; text-align: center; }
 .inp {
   width: 100%; height: 42px; border: 1px solid #e5e7eb; border-radius: 10px;
