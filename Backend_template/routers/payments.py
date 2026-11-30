@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
-from models import Order, Payment, Track, User
+from models import Order, Payment, Track, User, Vehicle
 from security import current_user
 
 router = APIRouter(prefix="/payments", tags=["支付审核"])
@@ -59,6 +59,11 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
         city_from, city_to = route_of(order)
         eta = _eta(city_from, city_to, 0.12)
         order.status = "transit"    # 审核通过 → 自动开始配送
+        # 自动分配空闲车辆，保证车辆追踪定位可用
+        car = db.scalar(select(Vehicle).where(Vehicle.status == "idle").order_by(Vehicle.id))
+        if car:
+            car.status = "transit"
+            order.vehicle_id = car.id
         # 自动定位揽件：根据货物发货仓生成揽收轨迹
         db.add(Track(order_id=order.id, status="picked",
                      location=order.sender_address or "智慧商城前置仓",

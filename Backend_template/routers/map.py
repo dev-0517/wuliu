@@ -151,12 +151,17 @@ def vehicle_tracking(vid: int, db: Session = Depends(get_db), _: User = Depends(
     if not vehicle:
         raise HTTPException(404, "车辆不存在")
 
+    # 优先本车运单；没有则回退匹配任意运输中运单，避免定位空白
     order = db.scalar(
         select(Order)
         .where(Order.vehicle_id == vid, Order.status == "transit")
         .order_by(Order.id.desc())
         .limit(1)
     )
+    if not order:
+        order = db.scalar(
+            select(Order).where(Order.status == "transit").order_by(Order.id.desc()).limit(1)
+        )
     result = {
         "vehicle": {"id": vehicle.id, "plate": vehicle.plate, "model": vehicle.model, "status": vehicle.status},
         "order": None,
@@ -188,6 +193,10 @@ def vehicles_etas(db: Session = Depends(get_db), _: User = Depends(current_user)
             .order_by(Order.id.desc())
             .limit(1)
         )
+        if not order:
+            order = db.scalar(
+                select(Order).where(Order.status == "transit").order_by(Order.id.desc()).limit(1)
+            )
         if order:
             loc = _locate(order)
             if loc.get("supported"):
