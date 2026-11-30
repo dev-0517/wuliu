@@ -39,6 +39,15 @@ const addrModal = ref(false)
 const addrProduct = ref(null)
 const address = ref(localStorage.getItem('wuliu_address') || '')
 
+// 商品详情弹窗
+const detail = ref(null)
+function openDetail(p) { detail.value = p }
+function buyFromDetail() {
+  const p = detail.value
+  detail.value = null
+  buy(p)
+}
+
 async function load() {
   products.value = await api.get('/mobile/products')
   refreshPays()
@@ -131,14 +140,14 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
     </div>
 
     <div class="grid">
-      <div v-for="p in products" :key="p.id" class="card prod">
+      <div v-for="p in products" :key="p.id" class="card prod" @click="openDetail(p)">
         <img v-if="p.image" class="thumb" :src="p.image" :alt="p.name" loading="lazy" />
         <div v-else class="thumb thumb-emoji" :style="{ background: p.color }">{{ p.emoji }}</div>
         <b class="name">{{ p.name }}</b>
         <div class="muted desc">{{ p.desc }}</div>
         <div class="foot">
           <span class="price">¥{{ p.price }}</span>
-          <button class="buy" :disabled="buying === p.id" @click="buy(p)">
+          <button class="buy" :disabled="buying === p.id" @click.stop="buy(p)">
             {{ buying === p.id ? '下单中…' : '购买' }}
           </button>
         </div>
@@ -172,6 +181,26 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <span class="price">¥{{ r.amount }}</span>
           <span class="p-status" :class="r.status">{{ statusLabel(r.status) }}</span>
         </div>
+      </div>
+    </div>
+
+    <!-- 商品详情弹窗 -->
+    <div v-if="detail" class="mask" @click.self="detail = null">
+      <div class="sheet detail">
+        <img v-if="detail.image" class="d-img" :src="detail.image" :alt="detail.name" />
+        <div v-else class="d-img d-emoji" :style="{ background: detail.color }">{{ detail.emoji }}</div>
+        <div class="d-head">
+          <b class="d-name">{{ detail.name }}</b>
+          <span class="price d-price">¥{{ detail.price }}</span>
+        </div>
+        <p class="muted d-desc">{{ detail.desc }}</p>
+        <ul class="d-points">
+          <li>真实扫码付款，后台审核通过后立即派发</li>
+          <li>发货后可在「快递」页实时查看物流轨迹</li>
+          <li>支持微信 / 支付宝扫码支付</li>
+        </ul>
+        <button class="m-btn" @click="buyFromDetail">立即购买</button>
+        <button class="ghost" @click="detail = null">关闭</button>
       </div>
     </div>
 
@@ -269,4 +298,18 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
   padding: 10px 12px; font-size: 14px; margin-bottom: 14px; resize: none;
 }
 .addr-input:focus { outline: none; border-color: #2563eb; }
+
+/* 商品详情弹窗 */
+.prod { cursor: pointer; }
+.detail { text-align: center; }
+.d-img {
+  width: 100%; aspect-ratio: 1/1; object-fit: cover;
+  border-radius: 12px; margin-bottom: 12px; background: #f3f4f6;
+}
+.d-emoji { display: flex; align-items: center; justify-content: center; font-size: 64px; }
+.d-head { display: flex; justify-content: space-between; align-items: center; text-align: left; }
+.d-name { font-size: 16px; }
+.d-price { font-size: 20px; }
+.d-desc { text-align: left; margin: 6px 0 10px; }
+.d-points { text-align: left; margin: 0 0 16px; padding-left: 18px; color: #6b7280; font-size: 13px; line-height: 2; }
 </style>
