@@ -10,7 +10,7 @@ const branches = ref([])
 const error = ref('')
 const saving = ref(false)
 
-const labels = { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常' }
+const labels = { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常', cancelled: '已取消' }
 const action = reactive({ status: '', location: '', note: '' })
 
 const branchName = computed(() => {

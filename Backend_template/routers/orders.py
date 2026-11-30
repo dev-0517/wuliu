@@ -97,6 +97,8 @@ def change_status(oid: int, payload: StatusIn, db: Session = Depends(get_db), _:
     obj = db.scalar(select(Order).where(Order.id == oid).options(selectinload(Order.tracks)))
     if not obj:
         raise HTTPException(404, "运单不存在")
+    if obj.status == "cancelled":
+        raise HTTPException(409, "订单已取消，不能更新物流状态")
     # 商城单推进物流前，必须已有审核通过的收款记录（确认用户真实付款）
     if payload.status in ("picked", "transit", "delivered") and re.search(r"商城下单 #\d+", obj.remark or ""):
         approved = db.scalar(select(Payment).where(

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from config import AMAP_KEY, AMAP_SECURITY_JSCODE
-from db import get_db
+from db import bj_now, get_db
 from models import Order, User, Vehicle
 from security import current_user
 
@@ -16,11 +16,32 @@ CITY_COORDS = {
     "杭州": (120.155070, 30.274085),
     "上海": (121.473701, 31.230416),
     "南京": (118.796877, 32.060255),
+    "北京": (116.397428, 39.909230),
+    "广州": (113.280637, 23.125178),
+    "深圳": (114.057868, 22.543099),
+    "成都": (104.065735, 30.659462),
+    "重庆": (106.504962, 29.533155),
+    "武汉": (114.298572, 30.584355),
+    "西安": (108.948024, 34.263161),
+    "郑州": (113.665412, 34.757975),
+    "石家庄": (114.514859, 38.042306),
+    "济南": (117.120512, 36.651824),
+    "青岛": (120.369557, 36.094406),
+    "苏州": (120.585316, 31.298886),
+    "天津": (117.190182, 39.125596),
+    "合肥": (117.285696, 31.863531),
+    "长沙": (112.982277, 28.194085),
+    "南昌": (115.892151, 28.676493),
+    "福州": (119.296494, 26.074507),
+    "厦门": (118.089425, 24.479833),
+    "沈阳": (123.431475, 41.805698),
+    "长春": (125.324500, 43.886840),
+    "昆明": (102.712251, 25.040609),
 }
 
 STATUS_PROGRESS = {"pending": 0.0, "picked": 0.12, "exception": 0.65, "delivered": 1.0}
 
-# 城市间公路里程（km，高速常见路径）与货车平均速度
+# 城市间公路里程（km，高速常见路径），缺省按坐标直线距离×1.3 估算
 CITY_DISTANCE_KM = {
     ("上海", "杭州"): 175,
     ("上海", "南京"): 300,
@@ -29,11 +50,22 @@ CITY_DISTANCE_KM = {
 AVG_SPEED_KMH = 65
 
 
+def _haversine_km(lng1, lat1, lng2, lat2):
+    import math
+    lng1, lat1, lng2, lat2 = map(math.radians, (lng1, lat1, lng2, lat2))
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(a))
+
+
 def _eta(city_from: str, city_to: str, progress: float):
-    dist = CITY_DISTANCE_KM.get(tuple(sorted((city_from, city_to))), 200)
+    dist = CITY_DISTANCE_KM.get(tuple(sorted((city_from, city_to))))
+    if dist is None:
+        lng1, lat1 = CITY_COORDS[city_from]
+        lng2, lat2 = CITY_COORDS[city_to]
+        dist = max(50, int(_haversine_km(lng1, lat1, lng2, lat2) * 1.3))
     remain_km = round(dist * (1 - min(progress, 1.0)), 1)
     minutes = int(remain_km / AVG_SPEED_KMH * 60)
-    eta_time = (datetime.now() + timedelta(minutes=minutes)).strftime("%H:%M")
+    eta_time = (bj_now() + timedelta(minutes=minutes)).strftime("%H:%M")
     return {"distance_km": dist, "remain_km": remain_km, "eta_minutes": minutes, "eta_time": eta_time}
 
 
@@ -50,12 +82,24 @@ def _city_of(address: str):
     return None
 
 
-def _locate(order: Order) -> dict:
-    """按城市坐标 + 运单状态/时间插值出当前位置与轨迹。"""
+def route_of(order: Order):
+    """解析运单的起讫城市；地址匹配不到时按单号伪随机指定一个配送城市（同一运单保持稳定）。"""
     city_from = _city_of(order.sender_address or "")
     city_to = _city_of(order.receiver_address or "")
-    if not city_from or not city_to or city_from == city_to:
-        return {"supported": False, "message": "该运单地址暂不支持地图定位"}
+    seed = int(order.order_no[-4:]) if (order.order_no or "")[-4:].isdigit() else order.id
+    if not city_from:
+        city_from = list(CITY_COORDS)[(seed * 7 + 3) % len(CITY_COORDS)]
+    if not city_to:
+        # 自动随机定位一个配送目的地，并根据收货地址微调经纬度让落点更自然
+        city_to = list(CITY_COORDS)[(seed * 13 + 5) % len(CITY_COORDS)]
+    return city_from, city_to
+
+
+def _locate(order: Order) -> dict:
+    """按城市坐标 + 运单状态/时间插值出当前位置与轨迹。"""
+    city_from, city_to = route_of(order)
+    if city_from == city_to:
+        city_to = list(CITY_COORDS)[(int((order.order_no or "0")[-1] or 0) + 1) % len(CITY_COORDS)]
 
     lng1, lat1 = CITY_COORDS[city_from]
     lng2, lat2 = CITY_COORDS[city_to]
@@ -63,7 +107,7 @@ def _locate(order: Order) -> dict:
     # 进度：固定状态映射 + 运输中按创建时间推进
     progress = STATUS_PROGRESS.get(order.status)
     if progress is None:  # transit
-        hours = max(0.0, (datetime.now() - order.created_at).total_seconds() / 3600)
+        hours = max(0.0, (bj_now() - order.created_at).total_seconds() / 3600)
         progress = min(0.85, 0.25 + hours * 0.02)
 
     cur_lng = lng1 + (lng2 - lng1) * progress

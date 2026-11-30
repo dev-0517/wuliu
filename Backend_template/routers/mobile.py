@@ -303,6 +303,27 @@ def my_payments(user: User = Depends(current_user), db: Session = Depends(get_db
     return out
 
 
+# ---------- 用户取消订单 ----------
+@router.post("/cancel/{oid}")
+def cancel_order(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """用户主动取消订单：状态与后台同步，待审核的支付记录一并驳回。"""
+    order = _own_order(db, oid, user)
+    if order.status not in ("pending",):
+        raise HTTPException(409, "当前状态不可取消（货物已揽收/配送中，请联系客服）")
+    order.status = "cancelled"
+    db.add(Track(order_id=order.id, status="cancelled",
+                 location=order.sender_address or "",
+                 note="用户主动取消订单"))
+    # 同步后台：待审核的支付记录自动驳回
+    pay_rec = db.scalar(select(Payment).where(
+        Payment.order_id == order.id, Payment.status == "paid"))
+    if pay_rec:
+        pay_rec.status = "rejected"
+        pay_rec.reviewed_at = bj_now()
+    db.commit()
+    return {"ok": True, "message": "订单已取消"}
+
+
 # ---------- 个人资料：头像 / 昵称 / 绑定 ----------
 def _mask_phone(p: str) -> str:
     return f"{p[:3]}****{p[7:]}" if len(p) == 11 else p

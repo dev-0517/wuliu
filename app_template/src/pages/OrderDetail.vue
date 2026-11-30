@@ -26,6 +26,17 @@ onMounted(async () => {
     tracks.value = await api.get(`/mobile/my-orders/${route.params.id}/tracks`)
   } catch (e) { error.value = e.message }
 })
+
+// 用户取消订单（待揽收状态可直接取消）
+const cancelMsg = ref('')
+async function cancelOrder() {
+  try {
+    const data = await api.post(`/mobile/cancel/${route.params.id}`, {})
+    cancelMsg.value = data.message
+    order.value = await api.get(`/mobile/my-orders/${route.params.id}`)
+    tracks.value = await api.get(`/mobile/my-orders/${route.params.id}/tracks`)
+  } catch (e) { cancelMsg.value = e.message }
+}
 </script>
 
 <template>
@@ -50,6 +61,8 @@ onMounted(async () => {
           <div>寄件：{{ order.sender_address }}</div>
           <div>收件：{{ order.receiver_address }}</div>
         </div>
+        <button v-if="order.status === 'pending'" class="cancel-btn" @click="cancelOrder">取消订单</button>
+        <div v-if="cancelMsg" class="muted" style="margin-top:8px">{{ cancelMsg }}</div>
       </div>
 
       <!-- 轨迹时间线 -->
@@ -91,4 +104,8 @@ onMounted(async () => {
   width: 10px; height: 10px; border-radius: 50%; background: #2563eb;
 }
 .tl-note { font-size: 13px; margin-bottom: 2px; }
+.cancel-btn {
+  width: 100%; height: 40px; margin-top: 12px; border-radius: 20px;
+  background: #fef2f2; color: #dc2626; font-size: 14px;
+}
 </style>

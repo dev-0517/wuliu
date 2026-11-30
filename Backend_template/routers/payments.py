@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
-from models import Branch, Order, Payment, Track, User
+from models import Order, Payment, Track, User
 from security import current_user
 
 router = APIRouter(prefix="/payments", tags=["支付审核"])
@@ -45,28 +45,30 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
         raise HTTPException(404, "支付记录不存在")
     if rec.status != "paid":
         raise HTTPException(409, "该记录已处理过")
+    order = db.get(Order, rec.order_id)
+    # 用户已取消订单：支付记录自动驳回，后台与用户状态同步
+    if order and order.status == "cancelled":
+        rec.status = "rejected"
+        rec.reviewed_at = bj_now()
+        db.commit()
+        return {"ok": True, "message": "该订单已被用户取消，支付记录已自动驳回"}
     rec.status = "approved"
     rec.reviewed_at = bj_now()
-    order = db.get(Order, rec.order_id)
     if order:
-        order.status = "picked"     # 审核通过 → 派发货物
+        from routers.map import _eta, route_of
+        city_from, city_to = route_of(order)
+        eta = _eta(city_from, city_to, 0.12)
+        order.status = "transit"    # 审核通过 → 自动开始配送
         # 自动定位揽件：根据货物发货仓生成揽收轨迹
         db.add(Track(order_id=order.id, status="picked",
                      location=order.sender_address or "智慧商城前置仓",
                      note="支付已确认，系统自动定位揽件，货物已揽收"))
-        # 根据收货地址自动匹配目的网点，生成运输轨迹
-        dest = next((b for b in db.scalars(select(Branch)).all()
-                     if b.city and b.city in (order.receiver_address or "")), None)
-        if dest:
-            db.add(Track(order_id=order.id, status="transit",
-                         location=f"{dest.city}·{dest.name}",
-                         note="根据收货地址自动规划路由，货物运输中"))
-        else:
-            db.add(Track(order_id=order.id, status="transit",
-                         location=order.receiver_address or "",
-                         note="根据收货地址自动规划路由，货物运输中"))
+        # 随机定位一个当前位置开始配送，并提供预计到达时间
+        db.add(Track(order_id=order.id, status="transit",
+                     location=f"{city_from} → {city_to}",
+                     note=f"系统已随机定位车辆开始配送，预计 {eta['eta_time']} 送达（剩余约 {eta['remain_km']} km）"))
     db.commit()
-    return {"ok": True, "message": "已批准，系统已自动揽件并派发货物"}
+    return {"ok": True, "message": "已批准，货物配送中"}
 
 
 @router.post("/{pid}/reject")

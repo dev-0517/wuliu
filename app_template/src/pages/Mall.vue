@@ -75,6 +75,15 @@ function resumePay(o) {
   payModal.value = true
 }
 
+// 取消待支付订单
+async function cancelOrder(o) {
+  try {
+    await api.post(`/mobile/cancel/${o.id}`, {})
+    toastMsg('订单已取消')
+    refreshPays()
+  } catch (e) { toastMsg(e.message) }
+}
+
 async function chooseMethod(m) {
   payMethod.value = m
   payBusy.value = true
@@ -144,7 +153,10 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <b>{{ o.goods }}</b>
           <div class="muted">{{ o.order_no }} · {{ o.created_at }}<template v-if="remainSec(o) !== null"> · <b class="cd">{{ fmtRemain(remainSec(o)) }}</b> 后自动取消</template></div>
         </div>
-        <button class="buy" @click="resumePay(o)">去支付</button>
+        <div class="row-btns">
+          <button class="ghost sm" @click="cancelOrder(o)">取消</button>
+          <button class="buy" @click="resumePay(o)">去支付</button>
+        </div>
       </div>
     </div>
 
@@ -230,6 +242,9 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .pay-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; }
 .pay-row b { font-size: 14px; }
 .right { text-align: right; }
+.cd { color: #dc2626; }
+.row-btns { display: flex; gap: 8px; align-items: center; }
+.ghost.sm { width: auto; padding: 0 14px; height: 34px; font-size: 13px; border-radius: 17px; }
 .cd { color: #dc2626; }
 .p-status { display: block; font-size: 12px; margin-top: 2px; }
 .p-status.paid { color: #b45309; }
