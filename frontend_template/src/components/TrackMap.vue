@@ -7,6 +7,7 @@ const props = defineProps({ orderId: { type: Number, required: true } })
 const el = ref(null)
 const loc = ref(null)
 const noKey = ref(false)
+const mapFailed = ref(false)   // 高德地图不可用时降级为示意图
 const error = ref('')
 const vias = ref([])          // 途经点时间轴 [{name, ratio, passed, time}]
 const etaText = ref('')       // 预计到达文案
@@ -198,27 +199,43 @@ async function init() {
     if (!data.supported) { error.value = data.message; return }
     lastProgress = data.progress
     arrivedNotified = data.arrived
-    if (!cfg.key) { noKey.value = true; loc.value = data; return }
-
-    await loadAMap(cfg.key, cfg.security_jscode)
-    // 先渲染地图容器（模板中 div 依赖 loc），再初始化地图
     loc.value = data
-    await nextTick()
-    map = new window.AMap.Map(el.value, { zoom: 6, center: [data.current.lng, data.current.lat], viewMode: '2D' })
-    const route = await planRoute(data.origin, data.dest)
-    if (route) {
-      routePts = route.points
-      routeDistanceM = route.distanceM
-      routeSteps = route.steps
-    }
-    await applyLocation(data, true)
+    // 先用后端数据渲染进度与 ETA，地图加载与否都不影响定位信息展示
+    etaText.value = data.arrived
+      ? `已到达 ${data.to_city}`
+      : `预计 ${data.eta_time} 到达 ${data.to_city} · 剩余 ${data.remain_km} km`
 
+    // 地图失败也照常轮询位置，保证实时定位信息持续刷新
     timer = setInterval(async () => {
       try {
         const fresh = await api.get(`/map/order/${props.orderId}/location`)
-        await applyLocation(fresh)
+        loc.value = fresh
+        etaText.value = fresh.arrived
+          ? `已到达 ${fresh.to_city}`
+          : `预计 ${fresh.eta_time} 到达 ${fresh.to_city} · 剩余 ${fresh.remain_km} km`
+        if (map && !mapFailed.value) await applyLocation(fresh)
       } catch { /* 轮询失败忽略 */ }
     }, POLL_MS)
+
+    if (!cfg.key) { mapFailed.value = true; return }
+
+    try {
+      await loadAMap(cfg.key, cfg.security_jscode)
+      await nextTick()
+      if (!el.value) { mapFailed.value = true; return }
+      map = new window.AMap.Map(el.value, { zoom: 6, center: [data.current.lng, data.current.lat], viewMode: '2D' })
+      const route = await planRoute(data.origin, data.dest)
+      if (route) {
+        routePts = route.points
+        routeDistanceM = route.distanceM
+        routeSteps = route.steps
+      }
+      await applyLocation(data, true)
+    } catch (e) {
+      // 高德地图加载/初始化失败 → 降级为 CSS 路线示意图，定位信息仍可见
+      console.warn('地图加载失败，已降级为示意图：', e.message)
+      mapFailed.value = true
+    }
   } catch (e) {
     error.value = e.message
   }
@@ -258,7 +275,23 @@ onBeforeUnmount(() => { timer && clearInterval(timer); map && map.destroy() })
         <span class="eta" :class="{ done: loc.arrived }">{{ etaText }}</span>
       </div>
       <div class="map-wrap">
-        <div ref="el" class="amap-box"></div>
+        <div ref="el" v-show="!mapFailed" class="amap-box"></div>
+        <!-- 高德地图不可用时的降级示意图：一样显示实时位置与进度 -->
+        <div v-if="mapFailed" class="fallback-map">
+          <div class="fb-route">
+            <div class="fb-city start">🟢 {{ loc.from_city }}</div>
+            <div class="fb-line">
+              <div class="fb-line-done" :style="{ width: Math.round(loc.progress * 100) + '%' }"></div>
+              <span class="fb-truck" :style="{ left: `calc(${Math.round(loc.progress * 100)}% - 14px)` }">🚚</span>
+            </div>
+            <div class="fb-city end">🔴 {{ loc.to_city }}</div>
+          </div>
+          <div class="fb-info">
+            <div>货物当前坐标：{{ loc.current.lng }}, {{ loc.current.lat }}</div>
+            <div>运输进度 {{ Math.round(loc.progress * 100) }}% · {{ loc.distance_km }} km 线路</div>
+            <div class="fb-hint">地图组件暂不可用，已切换为示意图，定位数据每 30 秒自动刷新</div>
+          </div>
+        </div>
         <div v-for="t in toasts" :key="t.id" class="toast">{{ t.text }}</div>
       </div>
       <div class="legend">
@@ -318,4 +351,17 @@ onBeforeUnmount(() => { timer && clearInterval(timer); map && map.destroy() })
 .key-guide { background: #f8fafc; border: 1px dashed var(--line); border-radius: 10px; padding: 18px 20px; }
 .kg-title { font-weight: 600; margin-bottom: 8px; }
 .kg-text { font-size: 13px; color: var(--muted); line-height: 1.9; }
+
+/* 高德地图不可用时的降级示意图 */
+.fallback-map {
+  background: linear-gradient(135deg, #eef2ff, #f8fafc);
+  border: 1px solid var(--line); border-radius: 10px; padding: 40px 24px;
+}
+.fb-route { display: flex; align-items: center; gap: 12px; }
+.fb-city { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.fb-line { position: relative; flex: 1; height: 8px; background: #e5e7eb; border-radius: 4px; }
+.fb-line-done { height: 100%; background: linear-gradient(90deg, #6366f1, #8b5cf6); border-radius: 4px; transition: width .6s; }
+.fb-truck { position: absolute; top: -8px; font-size: 20px; transition: left .6s; }
+.fb-info { margin-top: 28px; font-size: 13px; color: var(--muted); line-height: 1.9; }
+.fb-hint { margin-top: 6px; font-size: 12px; color: #94a3b8; }
 </style>
