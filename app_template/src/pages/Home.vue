@@ -48,7 +48,7 @@ function onEnded() {
 <template>
   <div class="page">
     <div class="hero">
-      <h1>智运到家</h1>
+      <h1>智运到家(123)</h1>
       <p>{{ user.username }} · 快递动态实时掌握</p>
     </div>
 
