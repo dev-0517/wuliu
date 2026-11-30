@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import api from '../api'
 import { truckImage } from '../trucks'
 
@@ -38,7 +38,8 @@ const labels = {
   picked: '已揽收',
   transit: '运输中',
   delivered: '已签收',
-  exception: '异常'
+  exception: '异常',
+  cancelled: '已取消'
 }
 
 const cardColors = {
@@ -46,15 +47,18 @@ const cardColors = {
   picked: { bg: '#eff6ff', dot: '#2563eb' },
   transit: { bg: '#f0fdf4', dot: '#16a34a' },
   delivered: { bg: '#f5f3ff', dot: '#7c3aed' },
-  exception: { bg: '#fffbeb', dot: '#d97706' }
+  exception: { bg: '#fffbeb', dot: '#d97706' },
+  cancelled: { bg: '#f1f5f9', dot: '#64748b' }
 }
-const barColors = { pending: '#f59e0b', picked: '#2563eb', transit: '#16a34a', delivered: '#8b5cf6', exception: '#ef4444' }
+const barColors = { pending: '#f59e0b', picked: '#2563eb', transit: '#16a34a', delivered: '#8b5cf6', exception: '#ef4444', cancelled: '#94a3b8' }
 const dotColors = ['#22c55e', '#3b82f6', '#f59e0b', '#ef4444']
+
+const STATUS_KEYS = ['pending', 'picked', 'transit', 'delivered', 'exception', 'cancelled']
 
 const todayCards = computed(() => {
   if (!stats.value) return []
   const t = stats.value.today_by_status || {}
-  return ['pending', 'picked', 'transit', 'delivered', 'exception']
+  return STATUS_KEYS
     .map(s => ({ key: s, label: labels[s], count: t[s] || 0 }))
 })
 
@@ -62,7 +66,7 @@ const statusBars = computed(() => {
   if (!stats.value) return []
   const b = stats.value.by_status || {}
   const total = stats.value.total_orders || 1
-  return ['transit', 'pending', 'picked', 'delivered', 'exception']
+  return STATUS_KEYS
     .map(s => ({ key: s, label: labels[s], count: b[s] || 0, pct: Math.round((b[s] || 0) / total * 100) }))
 })
 
@@ -91,13 +95,23 @@ function donutDash(pct) {
   return `${c * Math.min(100, Math.max(0, pct)) / 100} ${c}`
 }
 
-onMounted(async () => {
+let timer = null
+
+async function loadStats() {
   try {
     stats.value = await api.get('/stats')
+    error.value = ''
   } catch (e) {
     error.value = e.message
   }
+}
+
+onMounted(() => {
+  loadStats()
+  // 每 10 秒自动刷新：新增/取消/派送运单后大屏实时更新
+  timer = setInterval(loadStats, 10000)
 })
+onUnmounted(() => { if (timer) clearInterval(timer) })
 </script>
 
 <template>

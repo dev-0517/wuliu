@@ -57,11 +57,15 @@ def approve(pid: int, user: User = Depends(current_user), db: Session = Depends(
         city_from, city_to = route_of(order)
         eta = _eta(city_from, city_to, 0.12)
         order.status = "transit"    # 审核通过 → 自动开始配送
-        # 自动分配空闲车辆，保证车辆追踪定位可用
+        # 自动分配空闲车辆 + 司机，保证车辆追踪定位与司机排行有真实数据
         car = db.scalar(select(Vehicle).where(Vehicle.status == "idle").order_by(Vehicle.id))
         if car:
             car.status = "transit"
             order.vehicle_id = car.id
+        driver = db.scalar(select(Driver).where(Driver.status == "available").order_by(Driver.id))
+        if driver:
+            driver.status = "driving"
+            order.driver_id = driver.id
         # 自动定位揽件：根据货物发货仓生成揽收轨迹
         db.add(Track(order_id=order.id, status="picked",
                      location=order.sender_address or "智慧商城前置仓",

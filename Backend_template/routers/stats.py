@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import bj_now, get_db
 from models import Branch, Driver, Order, User, Vehicle
 from security import current_user
 
@@ -24,7 +24,7 @@ def _daily_counts(db: Session, start: datetime, end: datetime):
 
 @router.get("")
 def stats(db: Session = Depends(get_db), _: User = Depends(current_user)):
-    now = datetime.now()
+    now = bj_now()  # 容器为 UTC，统一用北京时间
     today_start = datetime.combine(now.date(), datetime.min.time())
 
     by_status_rows = db.execute(select(Order.status, func.count()).group_by(Order.status)).all()
