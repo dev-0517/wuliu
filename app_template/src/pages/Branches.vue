@@ -16,7 +16,7 @@ const city = ref('杭州')
 
 async function locate() {
   loading.value = true
-  // 定位链：① 高德精确定位(HTTPS可用) → ② 高德IP城市定位(HTTP可用) → ③ 后端IP定位兜底 → ④ 市中心
+  // 定位链：① 高德精确定位(仅HTTPS可用) → ② 后端IP定位(任何环境可用) → ③ 市中心
   try {
     const cfg = await api.get('/map/config')
     if (!cfg.key) throw new Error('no key')
@@ -24,13 +24,13 @@ async function locate() {
     if (!window.AMap) {
       await new Promise((resolve, reject) => {
         const s = document.createElement('script')
-        s.src = `https://webapi.amap.com/maps?v=2.0&key=${cfg.key}&plugin=AMap.Geolocation,AMap.CitySearch`
+        s.src = `https://webapi.amap.com/maps?v=2.0&key=${cfg.key}&plugin=AMap.Geolocation`
         s.onload = resolve
         s.onerror = () => reject(new Error('高德脚本加载失败'))
         document.head.appendChild(s)
       })
     }
-    const geo = new window.AMap.Geolocation({ enableHighAccuracy: true, timeout: 8000, noIpLocate: 0 })
+    const geo = new window.AMap.Geolocation({ enableHighAccuracy: true, timeout: 6000, noIpLocate: 0 })
     geo.getCurrentPosition((status, result) => {
       if (status === 'complete') {
         pos.value = [result.position.lng, result.position.lat]
@@ -38,37 +38,28 @@ async function locate() {
         toastMsg(`已定位到当前位置（精度 ${Math.round(result.accuracy || 0)}m）`)
         load()
       } else {
-        // 精确定位失败（HTTP 页面浏览器禁用 GPS）→ 高德 IP 城市级定位，不受 HTTPS 限制
-        new window.AMap.CitySearch().getLocalCity((cs, cr) => {
-          if (cs === 'complete' && cr && cr.rectangle) {
-            const [a, b] = cr.rectangle.split(';')
-            const [lng1, lat1] = a.split(',').map(Number)
-            const [lng2, lat2] = b.split(',').map(Number)
-            pos.value = [(lng1 + lng2) / 2, (lat1 + lat2) / 2]
-            if (cr.city || cr.province) city.value = (cr.city || cr.province).replace(/市$/, '')
-            located.value = true
-            toastMsg('已按网络定位到 ' + city.value + '（城市级精度）')
-          } else {
-            toastMsg('高德定位失败，已使用 ' + city.value + ' 市中心')
-          }
-          load()
-        })
+        ipFallback()
       }
     })
   } catch {
-    // 高德不可用 → 浏览器定位 → 后端 IP 兜底 → 城市中心
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (p) => {
-          pos.value = [p.coords.longitude, p.coords.latitude]
-          located.value = true
-          load()
-        },
-        () => ipFallback(),
-        { timeout: 5000 }
-      )
-    } else { ipFallback() }
+    ipFallback()
   }
+}
+
+// 服务端 IP 定位：免费 IP 库，HTTP 页面也能定位，任何环境都出结果
+async function ipFallback() {
+  try {
+    const d = await api.get('/mobile/ip-locate')
+    if (d.ok) {
+      pos.value = [d.lon, d.lat]
+      if (d.city) city.value = d.city.replace(/市$/, '')
+      located.value = true
+      toastMsg('已按网络定位到 ' + city.value)
+    } else {
+      toastMsg('定位失败，已使用 ' + city.value + ' 市中心')
+    }
+  } catch { toastMsg('定位失败，已使用 ' + city.value + ' 市中心') }
+  load()
 }
 
 // 服务端 IP 定位兜底：免费 IP 库，任何环境都能出结果
