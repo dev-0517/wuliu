@@ -102,7 +102,10 @@ def products(db: Session = Depends(get_db)):
 
 
 @router.post("/buy/{pid}")
-def buy(pid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    addr = str(payload.get("address", "")).strip()
+    if not addr:
+        raise HTTPException(400, "请填写收货地址")
     ensure_products(db)
     p = db.get(Product, pid)
     if not p:
@@ -115,7 +118,7 @@ def buy(pid: int, user: User = Depends(current_user), db: Session = Depends(get_
         sender_address=first.city + "·商城前置仓" if first else "杭州·商城前置仓",
         receiver_name=user.username,
         receiver_phone=user.username,
-        receiver_address="收货地址：下单时填写（演示默认网点自提）",
+        receiver_address=addr,
         origin_branch_id=first.id if first else None,
         goods=f"{p.name} ×1",
         weight_kg=round(random.uniform(0.5, 3.0), 2),

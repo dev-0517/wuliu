@@ -16,15 +16,30 @@ const payStep = ref('pick')     // pick=选支付方式 / qr=扫码付款 / done
 const payBusy = ref(false)
 const myPays = ref([])
 
+// 地址填写弹窗
+const addrModal = ref(false)
+const addrProduct = ref(null)
+const address = ref(localStorage.getItem('wuliu_address') || '')
+
 async function load() {
   products.value = await api.get('/mobile/products')
 }
 onMounted(load)
 
-async function buy(p) {
+function buy(p) {
+  addrProduct.value = p
+  addrModal.value = true
+}
+
+async function submitBuy() {
+  const addr = address.value.trim()
+  if (!addr) { toastMsg('请填写收货地址'); return }
+  localStorage.setItem('wuliu_address', addr)
+  const p = addrProduct.value
   buying.value = p.id
+  addrModal.value = false
   try {
-    const data = await api.post(`/mobile/buy/${p.id}`, {})
+    const data = await api.post(`/mobile/buy/${p.id}`, { address: addr })
     payProduct.value = p
     payOrder.value = data
     payStep.value = 'pick'
@@ -104,6 +119,20 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
       </div>
     </div>
 
+    <!-- 地址填写弹窗 -->
+    <div v-if="addrModal" class="mask" @click.self="addrModal = false">
+      <div class="sheet">
+        <h3>填写收货地址</h3>
+        <p class="muted">{{ addrProduct?.name }} · <b class="price">¥{{ addrProduct?.price }}</b></p>
+        <textarea v-model="address" class="addr-input" rows="3"
+                  placeholder="请输入详细地址，如：xx省xx市xx区xx路xx号"></textarea>
+        <button class="m-btn" :disabled="buying !== 0" @click="submitBuy">
+          {{ buying !== 0 ? '下单中…' : '确认下单' }}
+        </button>
+        <button class="ghost" @click="addrModal = false">取消</button>
+      </div>
+    </div>
+
     <!-- 支付弹窗 -->
     <div v-if="payModal" class="mask" @click.self="payModal = false">
       <div class="sheet">
@@ -175,4 +204,9 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .m-btn.alipay { background: #1677ff; }
 .m-btn:disabled { opacity: .55; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
+.addr-input {
+  width: 100%; border: 1px solid #e5e7eb; border-radius: 10px;
+  padding: 10px 12px; font-size: 14px; margin-bottom: 14px; resize: none;
+}
+.addr-input:focus { outline: none; border-color: #2563eb; }
 </style>
