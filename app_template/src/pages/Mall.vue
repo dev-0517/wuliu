@@ -97,6 +97,15 @@ async function chooseMethod(m) {
   payMethod.value = m
   payBusy.value = true
   try {
+    // 支付宝：优先跳转沙箱收银台真实支付；未配置沙箱或失败时回落到收款码流程
+    if (m === 'alipay') {
+      const g = await api.get(`/mobile/alipay/pay/${payOrder.value.order_id}`).catch(() => null)
+      if (g && g.url) {
+        toastMsg('正在跳转支付宝收银台…')
+        window.location.href = g.url
+        return
+      }
+    }
     const data = await api.post(`/mobile/pay/${payOrder.value.order_id}`, { method: m })
     payQr.value = data.qr
     payOrder.value = { ...payOrder.value, amount: data.amount }

@@ -1,10 +1,13 @@
+import alipay_sandbox as ali
 import math
 import random
 import re
 import time
 from datetime import datetime
+from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -301,6 +304,63 @@ def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db:
     db.refresh(rec)
     return {"ok": True, "payment_id": rec.id,
             "message": "支付记录已提交，管理员确认收款后将派发货物"}
+
+
+# ---------- 支付宝沙箱支付（真实唤起收银台） ----------
+def _record_ali_paid(db: Session, order_no: str, params: dict):
+    """根据支付宝返回幂等生成支付记录（待审核），不推进订单状态。"""
+    order = db.scalar(select(Order).where(Order.order_no == order_no))
+    if not order:
+        return
+    dup = db.scalar(select(Payment).where(
+        Payment.order_id == order.id, Payment.status.in_(["paid", "approved"])))
+    if dup:
+        return
+    amount = params.get("total_amount")
+    rec = Payment(order_id=order.id, user_id=order.user_id, method="alipay",
+                  amount=float(amount) if amount else _mall_amount(db, order))
+    db.add(rec)
+    db.commit()
+
+
+@router.get("/alipay/pay/{oid}")
+def alipay_pay(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """构造支付宝沙箱收银台跳转 URL；未配置沙箱密钥时返回 configured=False，前端回落收款码。"""
+    order = _own_order(db, oid, user)
+    amount = _mall_amount(db, order)
+    if amount <= 0:
+        raise HTTPException(400, "该运单无需在线支付")
+    _ensure_not_paid(db, oid)
+    if not ali.configured():
+        return {"ok": False, "configured": False}
+    url = ali.build_wap_pay_url(
+        order.order_no, amount,
+        subject=(order.goods or "商城订单")[:60],
+        timestamp=bj_now().strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    return {"ok": True, "configured": True, "url": url}
+
+
+@router.post("/alipay/notify")
+async def alipay_notify(request: Request, db: Session = Depends(get_db)):
+    """支付宝服务器异步回调（免登录）：验签通过后幂等生成支付记录。"""
+    body = (await request.body()).decode("utf-8", "replace")
+    params = dict(parse_qsl(body, keep_blank_values=True))
+    if not params or not ali.verify(params):
+        return "fail"
+    if params.get("trade_status") in ("TRADE_SUCCESS", "TRADE_FINISHED"):
+        _record_ali_paid(db, params.get("out_trade_no", ""), params)
+    return "success"
+
+
+@router.get("/alipay/return")
+def alipay_return(request: Request, db: Session = Depends(get_db)):
+    """支付完成浏览器同步回跳：兜底生成支付记录后重定向回 APP。"""
+    params = dict(request.query_params)
+    if ali.configured() and params.get("sign") and ali.verify(params):
+        if params.get("trade_status") in ("TRADE_SUCCESS", "TRADE_FINISHED"):
+            _record_ali_paid(db, params.get("out_trade_no", ""), params)
+    return RedirectResponse("/app/")
 
 
 @router.get("/my-payments")
