@@ -51,6 +51,33 @@ function buyFromDetail() {
 async function load() {
   products.value = await api.get('/mobile/products')
   refreshPays()
+  handleAliReturn()
+}
+
+// 支付宝沙箱支付回跳处理：清掉回跳参数并轮询支付结果
+function handleAliReturn() {
+  const m = location.hash.match(/ali_return=(\w+)&oid=(\d+)/)
+  if (!m) return
+  history.replaceState(null, '', location.pathname + '#/mall')
+  if (m[1] === 'success') checkAliResult(m[2])
+  else toastMsg('未完成支付宝付款，可重新发起支付')
+}
+
+async function checkAliResult(oid) {
+  toastMsg('正在确认支付宝支付结果…')
+  for (let i = 0; i < 6; i++) {
+    await new Promise(r => setTimeout(r, 2500))
+    try {
+      const s = await api.get(`/mobile/alipay/status/${oid}`)
+      if (s.paid) {
+        toastMsg('✅ 支付宝支付成功，等待管理员审核后发货')
+        refreshPays()
+        return
+      }
+    } catch (e) { break }
+  }
+  toastMsg('暂未查到支付结果，若已付款请稍后在支付记录中查看')
+  refreshPays()
 }
 onMounted(load)
 
@@ -97,14 +124,16 @@ async function chooseMethod(m) {
   payMethod.value = m
   payBusy.value = true
   try {
-    // 支付宝：优先跳转沙箱收银台真实支付；未配置沙箱或失败时回落到收款码流程
+    // 支付宝：直接跳沙箱收银台真实付款（回调自动记账）；沙箱异常时回落收款码
     if (m === 'alipay') {
       const g = await api.get(`/mobile/alipay/pay/${payOrder.value.order_id}`).catch(() => null)
       if (g && g.url) {
-        toastMsg('正在跳转支付宝收银台…')
+        sessionStorage.setItem('ali_return_oid', String(payOrder.value.order_id))
+        toastMsg('正在跳转支付宝沙箱收银台…')
         window.location.href = g.url
         return
       }
+      if (g && g.configured === false) toastMsg('沙箱未配置，已切换为扫码支付')
     }
     const data = await api.post(`/mobile/pay/${payOrder.value.order_id}`, { method: m })
     payQr.value = data.qr

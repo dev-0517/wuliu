@@ -306,21 +306,24 @@ def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db:
             "message": "支付记录已提交，管理员确认收款后将派发货物"}
 
 
-# ---------- 支付宝沙箱支付（真实唤起收银台） ----------
+# ---------- 支付宝沙箱支付（完整闭环：跳收银台 → 异步回调记账 → 回跳查询结果） ----------
 def _record_ali_paid(db: Session, order_no: str, params: dict):
-    """根据支付宝返回幂等生成支付记录（待审核），不推进订单状态。"""
+    """根据支付宝通知幂等生成支付记录（待审核），不推进订单状态。"""
     order = db.scalar(select(Order).where(Order.order_no == order_no))
     if not order:
+        print(f"[alipay] 通知的订单号不存在: {order_no}")
         return
     dup = db.scalar(select(Payment).where(
         Payment.order_id == order.id, Payment.status.in_(["paid", "approved"])))
     if dup:
+        print(f"[alipay] 订单{order_no}已有支付记录，跳过（幂等）")
         return
     amount = params.get("total_amount")
     rec = Payment(order_id=order.id, user_id=order.user_id, method="alipay",
                   amount=float(amount) if amount else _mall_amount(db, order))
     db.add(rec)
     db.commit()
+    print(f"[alipay] 订单{order_no}支付成功，已生成支付记录 id={rec.id} amount={rec.amount}")
 
 
 @router.get("/alipay/pay/{oid}")
@@ -338,7 +341,7 @@ def alipay_pay(oid: int, user: User = Depends(current_user), db: Session = Depen
         subject=(order.goods or "商城订单")[:60],
         timestamp=bj_now().strftime("%Y-%m-%d %H:%M:%S"),
     )
-    return {"ok": True, "configured": True, "url": url}
+    return {"ok": True, "configured": True, "url": url, "order_no": order.order_no}
 
 
 @router.post("/alipay/notify")
@@ -346,7 +349,10 @@ async def alipay_notify(request: Request, db: Session = Depends(get_db)):
     """支付宝服务器异步回调（免登录）：验签通过后幂等生成支付记录。"""
     body = (await request.body()).decode("utf-8", "replace")
     params = dict(parse_qsl(body, keep_blank_values=True))
-    if not params or not ali.verify(params):
+    ok = bool(params) and ali.verify(params)
+    print(f"[alipay] notify out_trade_no={params.get('out_trade_no')} "
+          f"trade_status={params.get('trade_status')} verify={ok}")
+    if not ok:
         return "fail"
     if params.get("trade_status") in ("TRADE_SUCCESS", "TRADE_FINISHED"):
         _record_ali_paid(db, params.get("out_trade_no", ""), params)
@@ -355,12 +361,26 @@ async def alipay_notify(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/alipay/return")
 def alipay_return(request: Request, db: Session = Depends(get_db)):
-    """支付完成浏览器同步回跳：兜底生成支付记录后重定向回 APP。"""
+    """支付完成浏览器同步回跳：带结果参数跳回 APP 商城页，前端据此查询并提示。"""
     params = dict(request.query_params)
+    status = "none"
     if ali.configured() and params.get("sign") and ali.verify(params):
         if params.get("trade_status") in ("TRADE_SUCCESS", "TRADE_FINISHED"):
             _record_ali_paid(db, params.get("out_trade_no", ""), params)
-    return RedirectResponse("/app/")
+            status = "success"
+    order = db.scalar(select(Order).where(Order.order_no == params.get("out_trade_no", "")))
+    if order:
+        return RedirectResponse(f"/app/#/mall?ali_return={status}&oid={order.id}")
+    return RedirectResponse("/app/#/mall")
+
+
+@router.get("/alipay/status/{oid}")
+def alipay_status(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """回跳后前端轮询：该订单是否已生成支付记录（异步回调可能有数秒延迟）。"""
+    _own_order(db, oid, user)
+    rec = db.scalar(select(Payment).where(Payment.order_id == oid).order_by(Payment.id.desc()))
+    return {"paid": bool(rec and rec.status in ("paid", "approved")),
+            "status": rec.status if rec else None}
 
 
 @router.get("/my-payments")
