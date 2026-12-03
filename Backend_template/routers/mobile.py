@@ -327,8 +327,12 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
 
 
 @router.get("/alipay/pay/{oid}")
-def alipay_pay(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """构造支付宝沙箱收银台跳转 URL；未配置沙箱密钥时返回 configured=False，前端回落收款码。"""
+def alipay_pay(oid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """构造支付宝沙箱收银台跳转 URL。
+
+    按访问设备自动选择接口：移动端走 wap.pay（移动收银台），
+    电脑端走 page.pay（经典扫码+账号登录页）；未配置沙箱时前端回落收款码。
+    """
     order = _own_order(db, oid, user)
     amount = _mall_amount(db, order)
     if amount <= 0:
@@ -336,12 +340,15 @@ def alipay_pay(oid: int, user: User = Depends(current_user), db: Session = Depen
     _ensure_not_paid(db, oid)
     if not ali.configured():
         return {"ok": False, "configured": False}
-    url = ali.build_wap_pay_url(
+    ua = request.headers.get("user-agent", "").lower()
+    wap = any(k in ua for k in ("mobile", "android", "iphone", "ipad", "micromessenger"))
+    url = ali.build_pay_url(
         order.order_no, amount,
         subject=(order.goods or "商城订单")[:60],
         timestamp=bj_now().strftime("%Y-%m-%d %H:%M:%S"),
+        wap=wap,
     )
-    return {"ok": True, "configured": True, "url": url, "order_no": order.order_no}
+    return {"ok": True, "configured": True, "url": url, "order_no": order.order_no, "wap": wap}
 
 
 @router.post("/alipay/notify")

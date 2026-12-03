@@ -69,11 +69,15 @@ def verify(params: dict) -> bool:
         return False
 
 
-def build_wap_pay_url(order_no: str, amount: float, subject: str, timestamp: str) -> str:
-    """构造 alipay.trade.wap.pay 页面跳转 URL（沙箱网关）。"""
+def build_pay_url(order_no: str, amount: float, subject: str, timestamp: str, wap: bool = True) -> str:
+    """构造沙箱收银台跳转 URL。
+
+    wap=True  -> alipay.trade.wap.pay  手机网站支付（移动端收银台）
+    wap=False -> alipay.trade.page.pay 电脑网站支付（经典扫码+账号登录页）
+    """
     params = {
         "app_id": ALI_APP_ID,
-        "method": "alipay.trade.wap.pay",
+        "method": "alipay.trade.wap.pay" if wap else "alipay.trade.page.pay",
         "format": "JSON",
         "charset": "utf-8",
         "sign_type": "RSA2",
@@ -85,7 +89,7 @@ def build_wap_pay_url(order_no: str, amount: float, subject: str, timestamp: str
             "out_trade_no": order_no,
             "total_amount": f"{amount:.2f}",
             "subject": subject[:60],
-            "product_code": "QUICK_WAP_WAY",
+            "product_code": "QUICK_WAP_WAY" if wap else "FAST_INSTANT_TRADE_PAY",
         }, ensure_ascii=False),
     }
     params["sign"] = sign(params)
