@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 import qrcode
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -28,7 +28,7 @@ MAX_UPLOAD = 30 * 1024 * 1024  # 30MB
 
 # 扩展名白名单：按类别限制，避免上传可执行文件
 ALLOWED = {
-    "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"},
+    "image": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif"},
     "video": {".mp4", ".mov", ".m4v", ".webm"},
     "file": {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
              ".txt", ".zip", ".rar", ".7z", ".csv"},
@@ -192,9 +192,12 @@ def send(body: SendIn, user: User = Depends(current_user), db: Session = Depends
 
 
 @router.post("/upload")
-async def upload(file: UploadFile = File(...), kind: str = "file",
+async def upload(file: UploadFile = File(...), kind: str = Form("file"),
                  user: User = Depends(current_user)):
-    """上传图片/视频/文件，返回可通过 /static/uploads/ 访问的 URL。"""
+    """上传图片/视频/文件，返回可通过 /static/uploads/ 访问的 URL。
+
+    kind 必须用 Form 接收——前端把 kind 放在 multipart 表单体里，
+    如果声明成普通参数 FastAPI 会去 URL 查询串找，永远拿到默认值 file。"""
     ext = Path(file.filename or "").suffix.lower()
     allow = ALLOWED.get(kind, ALLOWED["file"])
     if ext not in allow:
