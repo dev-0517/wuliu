@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """管理端支付审核：用户扫码付款后生成记录，管理员批准后派发货物。"""
-from datetime import datetime
+from datetime import datetime, timedelta, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -29,8 +29,8 @@ def payments_list(user: User = Depends(current_user), db: Session = Depends(get_
             "id": r.id, "order_no": o.order_no if o else "", "goods": o.goods if o else "",
             "username": u.username if u else "",
             "method": r.method, "amount": float(r.amount), "status": r.status,
-            "created_at": r.created_at.strftime("%m-%d %H:%M"),
-            "reviewed_at": r.reviewed_at.strftime("%m-%d %H:%M") if r.reviewed_at else "",
+            "created_at": (r.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
+            "reviewed_at": (r.reviewed_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if r.reviewed_at else "",
         })
     return out
 
