@@ -96,10 +96,12 @@ async function loadMessages(silent = false) {
 // 对方资料卡（隐私脱敏）
 const showCard = ref(false)
 const card = ref(null)
+const cardAlbum = ref([])
 async function openCard() {
   if (isAI.value) { toastMsg('AI 助手没有个人资料'); return }
   try {
     card.value = await api.get(`/mobile/chat/user-card/${peerId.value}`)
+    cardAlbum.value = await api.get(`/mobile/album/${peerId.value}`)
     showCard.value = true
   } catch (e) { toastMsg(e.message) }
 }
@@ -355,6 +357,14 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
         <div class="card-row"><span>📱 手机号</span><b>{{ card.phone_masked || '未绑定' }}</b><i>🔒 隐私</i></div>
         <div class="card-row"><span>💚 微信</span><b>{{ card.has_wechat ? '已绑定' : '未绑定' }}</b><i>🔒 昵称不可见</i></div>
         <div class="card-row"><span>💙 QQ</span><b>{{ card.has_qq ? '已绑定' : '未绑定' }}</b><i>🔒 昵称不可见</i></div>
+        <div class="card-album-sec">
+          <b>📷 TA 的相册</b>
+          <div v-if="cardAlbum.length" class="card-album">
+            <img v-for="p in cardAlbum.filter(x => x.media_type === 'image')" :key="p.id" :src="p.url" @click="mediaUrl(p.url)" />
+            <video v-for="p in cardAlbum.filter(x => x.media_type === 'video')" :key="'v'+p.id" :src="p.url" muted playsinline preload="metadata"></video>
+          </div>
+          <p v-else class="card-note" style="margin:6px 0 0">TA 还没有公开照片</p>
+        </div>
         <p class="card-note">🔒 登录账号、完整手机号、社交昵称为对方隐私信息，仅展示脱敏结果</p>
         <button class="card-close" @click="showCard = false">关闭</button>
       </div>
@@ -426,6 +436,10 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .card-row b { flex: 1; }
 .card-row i { font-style: normal; color: #c0c6cf; font-size: 12px; }
 .card-note { color: #9aa5b1; font-size: 12px; line-height: 1.7; margin: 12px 0; }
+.card-album-sec { margin-top: 12px; }
+.card-album-sec > b { font-size: 13px; color: #1f2937; }
+.card-album { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 8px; }
+.card-album img, .card-album video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; background: #f1f5f9; cursor: pointer; }
 .card-close { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
 .m-ava img { width: 100%; height: 100%; object-fit: cover; }
 .bubble { max-width: 72%; background: #fff; padding: 10px 13px; border-radius: 12px 12px 12px 2px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.06); }

@@ -140,3 +140,15 @@ class Message(Base):
     is_read: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     deleted_by: Mapped[str] = mapped_column(String(64), default="")  # 逗号分隔的用户 id，谁删了这条消息（仅自己不可见）
+
+
+class Photo(Base):
+    """个人相册：用户上传的生活照片/视频，可对特定用户隐藏。"""
+    __tablename__ = "photos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)          # 相册主人（不设外键）
+    url: Mapped[str] = mapped_column(String(500), default="")  # /static/uploads/album/{uid}/xx
+    media_type: Mapped[str] = mapped_column(String(10), default="image")  # image/video
+    hidden_to: Mapped[str] = mapped_column(String(500), default="")  # 逗号分隔的用户 id，对其隐藏
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

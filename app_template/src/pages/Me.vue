@@ -6,12 +6,6 @@ import api from '../api'
 const router = useRouter()
 const user = ref(JSON.parse(localStorage.getItem('app_user') || '{}'))
 const profile = ref({})
-const videos = [
-  { title: '干线运输 · 全国公路网络', src: '/promo/highway.mp4', poster: '/promo/highway.jpg' },
-  { title: '智慧仓储 · 安全高效分拣', src: '/promo/warehouse.mp4', poster: '/promo/warehouse.jpg' },
-  { title: '数据驱动 · 运营实时洞察', src: '/promo/data.mp4', poster: '/promo/data.jpg' },
-]
-const playing = ref(-1)
 
 const showProfile = ref(false)
 const nick = ref('')
@@ -27,6 +21,64 @@ const toast = ref('')
 const showQr = ref(false)
 const qrUrl = ref('')
 
+// —— 个人相册 ——
+const album = ref([])
+const albumInput = ref(null)
+const uploading = ref(false)
+const showPrivacy = ref(false)
+const privacyPhoto = ref(null)
+const privacyUsers = ref([])     // 联系人 + 隐藏状态
+
+async function loadAlbum() {
+  try { album.value = await api.get(`/mobile/album/${profile.value.id}`) }
+  catch (e) { /* 静默 */ }
+}
+
+function pickAlbum() { albumInput.value.click() }
+
+async function onAlbumChange(e) {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f) return
+  uploading.value = true
+  toastMsg('正在上传…')
+  try {
+    const fd = new FormData()
+    fd.append('file', f)
+    await api.post('/mobile/album/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 60000 })
+    toastMsg('已上传到相册')
+    loadAlbum()
+  } catch (err) { toastMsg(err.message) } finally { uploading.value = false }
+}
+
+// 隐私设置：对哪些用户隐藏这张照片/视频
+async function openPrivacy(p) {
+  privacyPhoto.value = p
+  try {
+    const contacts = await api.get('/mobile/chat/contacts')
+    privacyUsers.value = contacts.filter(c => !c.is_ai).map(c => ({ ...c, hidden: (p.hidden_to || []).includes(c.id) }))
+  } catch (e) { privacyUsers.value = [] }
+  showPrivacy.value = true
+}
+
+async function toggleHide(u) {
+  u.hidden = !u.hidden
+  try {
+    await api.post(`/mobile/album/hide/${privacyPhoto.value.id}`, { target_id: u.id })
+    toastMsg(u.hidden ? `已对 ${u.display_name} 隐藏` : `已恢复 ${u.display_name} 可见`)
+  } catch (e) { toastMsg(e.message); u.hidden = !u.hidden }
+}
+
+async function removePhoto(p) {
+  if (!confirm('删除这条内容？')) return
+  try {
+    await api.delete(`/mobile/album/${p.id}`)
+    showPrivacy.value = false
+    toastMsg('已删除')
+    loadAlbum()
+  } catch (e) { toastMsg(e.message) }
+}
+
 async function openQr() {
   showQr.value = true
   if (qrUrl.value) return
@@ -37,7 +89,7 @@ async function openQr() {
 }
 
 async function load() {
-  try { profile.value = await api.get('/mobile/profile') } catch { /* 401 已拦截 */ }
+  try { profile.value = await api.get('/mobile/profile'); loadAlbum() } catch { /* 401 已拦截 */ }
 }
 onMounted(load)
 
@@ -110,15 +162,6 @@ async function submitBind() {
   } catch (e) { toastMsg(e.message) } finally { bindBusy.value = false }
 }
 
-function play(i, e) {
-  const v = e.target
-  if (playing.value !== i) {
-    document.querySelectorAll('video').forEach(x => { x.pause(); x.currentTime = 0 })
-    playing.value = i
-    v.play().catch(() => {})
-  } else { v.pause(); playing.value = -1 }
-}
-
 function logout() {
   localStorage.removeItem('app_token')
   localStorage.removeItem('app_user')
@@ -167,11 +210,18 @@ function toastMsg(msg) {
     <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
 
-    <div class="sec-head"><b>品牌宣传视频</b><span class="muted">点击播放</span></div>
-    <div v-for="(v, i) in videos" :key="v.title" class="card">
-      <b style="font-size:14px">{{ v.title }}</b>
-      <video style="width:100%;aspect-ratio:16/9;border-radius:10px;margin-top:8px;object-fit:cover;background:#0f172a"
-             :src="v.src" :poster="v.poster" muted loop playsinline preload="metadata" @click="play(i, $event)"></video>
+    <div class="sec-head"><b>📷 个人相册</b><span class="muted" @click="pickAlbum" style="cursor:pointer">{{ uploading ? '上传中…' : '＋ 上传照片/视频' }}</span></div>
+    <div class="card">
+      <input ref="albumInput" type="file" accept="image/*,video/*" style="display:none" @change="onAlbumChange" />
+      <div v-if="!album.length" class="album-empty">还没有内容，点右上角「＋ 上传」分享你的生活照片或视频<br/><span class="muted">其他用户访问你的主页时可以看到（可设置对谁隐藏）</span></div>
+      <div v-else class="album-grid">
+        <div v-for="p in album" :key="p.id" class="album-item" @click="openPrivacy(p)">
+          <img v-if="p.media_type === 'image'" :src="p.url" />
+          <video v-else :src="p.url" muted playsinline preload="metadata"></video>
+          <span v-if="p.media_type === 'video'" class="play-tag">▶</span>
+          <span v-if="(p.hidden_to || []).length" class="lock-tag">🔒{{ p.hidden_to.length }}</span>
+        </div>
+      </div>
     </div>
 
     <button class="logout" @click="logout">退出登录</button>
@@ -221,6 +271,24 @@ function toastMsg(msg) {
       </div>
     </div>
 
+    <!-- 相册隐私设置弹窗 -->
+    <div v-if="showPrivacy && privacyPhoto" class="mask" @click.self="showPrivacy = false">
+      <div class="sheet">
+        <h3>照片 / 视频设置</h3>
+        <img v-if="privacyPhoto.media_type === 'image'" class="pv" :src="privacyPhoto.url" />
+        <video v-else class="pv" :src="privacyPhoto.url" controls playsinline></video>
+        <p class="hint">🔒 勾选要对其隐藏的用户（对方看不到这条内容），再次点按取消隐藏</p>
+        <div class="pusers">
+          <button v-for="u in privacyUsers" :key="u.id" class="puser" :class="{ hid: u.hidden }" @click="toggleHide(u)">
+            {{ u.hidden ? '🙈' : '👤' }} {{ u.display_name }}
+          </button>
+          <p v-if="!privacyUsers.length" class="muted" style="text-align:center">暂无其他用户</p>
+        </div>
+        <button class="m-btn danger" @click="removePhoto(privacyPhoto)">🗑️ 删除这条内容</button>
+        <button class="ghost" @click="showPrivacy = false">关闭</button>
+      </div>
+    </div>
+
     <div v-if="toast" class="toast">{{ toast }}</div>
   </div>
 </template>
@@ -267,4 +335,17 @@ function toastMsg(msg) {
 .qr-img { width: 220px; height: 220px; display: block; margin: 4px auto 12px; border-radius: 12px; border: 1px solid #eef0f4; }
 .qr-loading { height: 220px; display: flex; align-items: center; justify-content: center; color: #9ca3af; }
 .qr-name { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+
+/* 个人相册 */
+.album-empty { padding: 18px 6px; text-align: center; color: #9aa5b1; font-size: 13px; line-height: 1.9; }
+.album-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.album-item { position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: #f1f5f9; cursor: pointer; }
+.album-item img, .album-item video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.play-tag { position: absolute; right: 4px; bottom: 4px; color: #fff; font-size: 11px; background: rgba(0,0,0,.45); border-radius: 8px; padding: 1px 6px; }
+.lock-tag { position: absolute; left: 4px; top: 4px; color: #fff; font-size: 11px; background: rgba(239,68,68,.75); border-radius: 8px; padding: 1px 6px; }
+.pv { width: 100%; max-height: 220px; object-fit: cover; border-radius: 10px; display: block; margin-bottom: 10px; background: #f1f5f9; }
+.pusers { display: flex; flex-wrap: wrap; gap: 8px; max-height: 130px; overflow-y: auto; margin-bottom: 12px; }
+.puser { background: #f3f4f6; border: 1px solid transparent; color: #374151; font-size: 12px; padding: 6px 12px; border-radius: 16px; cursor: pointer; }
+.puser.hid { background: #fef2f2; border-color: #f5222d; color: #f5222d; }
+.m-btn.danger { background: #ef4444; }
 </style>
