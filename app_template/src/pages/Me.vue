@@ -30,7 +30,9 @@ const privacyPhoto = ref(null)
 const privacyUsers = ref([])     // 联系人 + 隐藏状态
 
 async function loadAlbum() {
-  try { album.value = await api.get(`/mobile/album/${profile.value.id}`) }
+  const uid = profile.value.id ?? user.value.id
+  if (!uid) return
+  try { album.value = await api.get(`/mobile/album/${uid}`) }
   catch (e) { /* 静默 */ }
 }
 

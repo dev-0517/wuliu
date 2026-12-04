@@ -460,6 +460,7 @@ def _mask_phone(p: str) -> str:
 @router.get("/profile")
 def profile(user: User = Depends(current_user)):
     return {
+        "id": user.id,
         "username": user.username, "role": user.role,
         "display_name": user.display_name or user.username,
         "avatar": user.avatar or "",
