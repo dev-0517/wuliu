@@ -93,6 +93,7 @@ def conversations(user: User = Depends(current_user), db: Session = Depends(get_
         info = _peer_info(db, peer)
         info.update({
             "last": "[消息已撤回]" if last.msg_type == "recall" else
+                    "[消息已删除]" if str(user.id) in (last.deleted_by or "").split(",") else
                     (last.content or ("[图片]" if last.msg_type == "image" else
                                       "[视频]" if last.msg_type == "video" else
                                       "[文件]" if last.msg_type == "file" else "")),
@@ -107,7 +108,8 @@ def conversations(user: User = Depends(current_user), db: Session = Depends(get_
 
 @router.get("/messages/{peer_id}")
 def messages(peer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """拉取与某人的聊天记录（peer_id=0 为 AI 会话），并把对方消息标记已读。"""
+    """拉取与某人的聊天记录（peer_id=0 为 AI 会话），并把对方消息标记已读。
+    自己删除过的消息（deleted_by 含本人 id）不下发。"""
     rows = db.scalars(select(Message).where(
         or_(
             (Message.sender_id == user.id) & (Message.receiver_id == peer_id),
@@ -118,12 +120,19 @@ def messages(peer_id: int, user: User = Depends(current_user), db: Session = Dep
         if m.receiver_id == user.id and not m.is_read:
             m.is_read = 1
     db.commit()
-    return [{
-        "id": m.id, "from_me": m.sender_id == user.id, "msg_type": m.msg_type,
-        "content": m.content, "file_url": m.file_url, "file_name": m.file_name,
-        "time": m.created_at.strftime("%H:%M") if m.created_at else "",
-        "read": bool(m.is_read),  # 我发的消息：对方是否已读
-    } for m in rows]
+    out = []
+    for m in rows:
+        if str(user.id) in (m.deleted_by or "").split(","):
+            continue  # 我删掉的消息，自己不再可见
+        expired = bool(m.created_at and (bj_now() - m.created_at).total_seconds() > 120)
+        out.append({
+            "id": m.id, "from_me": m.sender_id == user.id, "msg_type": m.msg_type,
+            "content": m.content, "file_url": m.file_url, "file_name": m.file_name,
+            "time": m.created_at.strftime("%H:%M") if m.created_at else "",
+            "read": bool(m.is_read),  # 我发的消息：对方是否已读
+            "expired": expired,       # 超 2 分钟：只能删除（仅自己不可见），不能撤回
+        })
+    return out
 
 
 @router.get("/user-card/{peer_id}")
@@ -209,6 +218,22 @@ def recall(message_id: int, user: User = Depends(current_user), db: Session = De
     m.file_url = ""
     m.file_name = ""
     db.commit()
+    return {"ok": True}
+
+
+@router.post("/delete/{message_id}")
+def delete_message(message_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """删除消息：仅自己看不到（对方和服务器记录保留），会话双方均可操作自己的视图。"""
+    m = db.get(Message, message_id)
+    if not m:
+        raise HTTPException(404, "消息不存在")
+    if user.id not in (m.sender_id, m.receiver_id):
+        raise HTTPException(403, "只能删除自己会话中的消息")
+    ids = (m.deleted_by or "").split(",")
+    if str(user.id) not in ids:
+        ids.append(str(user.id))
+        m.deleted_by = ",".join(x for x in ids if x)
+        db.commit()
     return {"ok": True}
 
 

@@ -139,3 +139,4 @@ class Message(Base):
     file_name: Mapped[str] = mapped_column(String(200), default="")
     is_read: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    deleted_by: Mapped[str] = mapped_column(String(64), default="")  # 逗号分隔的用户 id，谁删了这条消息（仅自己不可见）
