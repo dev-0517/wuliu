@@ -92,9 +92,10 @@ def conversations(user: User = Depends(current_user), db: Session = Depends(get_
             Message.sender_id == peer, Message.receiver_id == user.id, Message.is_read == 0)) or 0
         info = _peer_info(db, peer)
         info.update({
-            "last": last.content or ("[图片]" if last.msg_type == "image" else
-                                     "[视频]" if last.msg_type == "video" else
-                                     "[文件]" if last.msg_type == "file" else ""),
+            "last": "[消息已撤回]" if last.msg_type == "recall" else
+                    (last.content or ("[图片]" if last.msg_type == "image" else
+                                      "[视频]" if last.msg_type == "video" else
+                                      "[文件]" if last.msg_type == "file" else "")),
             "last_type": last.msg_type,
             "time": last.created_at.strftime("%m-%d %H:%M") if last.created_at else "",
             "unread": unread,
@@ -191,14 +192,36 @@ def send(body: SendIn, user: User = Depends(current_user), db: Session = Depends
     return {"ok": True, "message_id": msg.id}
 
 
+@router.post("/recall/{message_id}")
+def recall(message_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """撤回自己发的消息（2 分钟内），撤回后双方都看到「撤回了一条消息」。"""
+    m = db.get(Message, message_id)
+    if not m:
+        raise HTTPException(404, "消息不存在")
+    if m.sender_id != user.id:
+        raise HTTPException(403, "只能撤回自己发的消息")
+    if m.msg_type == "recall":
+        return {"ok": True}
+    if m.created_at and (bj_now() - m.created_at).total_seconds() > 120:
+        raise HTTPException(400, "发送超过 2 分钟的消息不能撤回了")
+    m.msg_type = "recall"
+    m.content = ""
+    m.file_url = ""
+    m.file_name = ""
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/upload")
 async def upload(file: UploadFile = File(...), kind: str = Form("file"),
                  user: User = Depends(current_user)):
     """上传图片/视频/文件，返回可通过 /static/uploads/ 访问的 URL。
 
     kind 必须用 Form 接收——前端把 kind 放在 multipart 表单体里，
-    如果声明成普通参数 FastAPI 会去 URL 查询串找，永远拿到默认值 file。"""
+    如果声明成普通参数 FastAPI 会去 URL 查询串找，永远拿到默认值 file。
+    类型按扩展名自动纠正，避免按钮选错导致误判。"""
     ext = Path(file.filename or "").suffix.lower()
+    kind = next((k for k, exts in ALLOWED.items() if ext in exts), kind)
     allow = ALLOWED.get(kind, ALLOWED["file"])
     if ext not in allow:
         raise HTTPException(400, f"{kind} 类型不支持：{ext or '无扩展名'}")

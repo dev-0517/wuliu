@@ -125,6 +125,8 @@ async function sendFile(kind, event) {
   const f = event.target.files?.[0]
   event.target.value = ''
   if (!f) return
+  // 按扩展名自动纠正类型：任何一个按钮都可以传图片/视频/文件
+  kind = detectKind(f.name)
   sending.value = true
   toastMsg('正在上传…')
   try {
@@ -145,6 +147,24 @@ async function sendFile(kind, event) {
 function back() { peerId.value = null; peerAvatar.value = ''; router.replace('/chat'); loadConversations(); loadContacts() }
 
 function mediaUrl(u) { return u.startsWith('http') ? u : u }
+
+const IMG_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'heif']
+const VID_EXTS = ['mp4', 'mov', 'm4v', 'webm']
+function detectKind(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase()
+  if (IMG_EXTS.includes(ext)) return 'image'
+  if (VID_EXTS.includes(ext)) return 'video'
+  return 'file'
+}
+
+// 撤回自己发的消息（2 分钟内）
+async function recallMsg(m) {
+  if (!confirm('撤回这条消息？')) return
+  try {
+    await api.post(`/mobile/chat/recall/${m.id}`)
+    await loadMessages()
+  } catch (e) { toastMsg(e.message) }
+}
 
 // —— 扫一扫：打开后置摄像头，逐帧解码二维码 ——
 async function openScanner() {
@@ -265,23 +285,30 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
       <div ref="listEl" class="msgs">
         <div v-if="!messages.length" class="empty">发条消息开始聊天吧{{ isAI ? '，AI 助手随时为你解答' : '' }}</div>
         <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.from_me }">
-          <div class="msg-row">
-            <div v-if="!m.from_me" class="m-ava" :class="{ ai: isAI, click: !isAI }" @click="openCard">
-              <img v-if="!isAI && peerAvatar" :src="peerAvatar" />
-              <span v-else>{{ isAI ? '🤖' : (peerName || '用')[0] }}</span>
+          <!-- 撤回提示：居中灰字 -->
+          <div v-if="m.msg_type === 'recall'" class="recall-line">{{ m.from_me ? '你撤回了一条消息' : '对方撤回了一条消息' }}</div>
+          <template v-else>
+            <div class="msg-row">
+              <div v-if="!m.from_me" class="m-ava" :class="{ ai: isAI, click: !isAI }" @click="openCard">
+                <img v-if="!isAI && peerAvatar" :src="peerAvatar" />
+                <span v-else>{{ isAI ? '🤖' : (peerName || '用')[0] }}</span>
+              </div>
+              <div v-if="m.msg_type === 'text' || m.msg_type === 'ai'" class="bubble" :class="{ ai: m.msg_type === 'ai' }">{{ m.content }}</div>
+              <div v-else-if="m.msg_type === 'image'" class="bubble media"><img :src="mediaUrl(m.file_url)" @click="mediaUrl(m.file_url)" /></div>
+              <div v-else-if="m.msg_type === 'video'" class="bubble media"><video :src="mediaUrl(m.file_url)" controls playsinline /></div>
+              <div v-else-if="m.msg_type === 'file'" class="bubble file">
+                <a :href="mediaUrl(m.file_url)" :download="m.file_name" target="_blank">📎 {{ m.file_name || '下载文件' }}</a>
+              </div>
+              <div v-if="m.from_me" class="m-ava">
+                <img v-if="myAvatar" :src="myAvatar" />
+                <span v-else>{{ (myName || '我')[0] }}</span>
+              </div>
             </div>
-            <div v-if="m.msg_type === 'text' || m.msg_type === 'ai'" class="bubble" :class="{ ai: m.msg_type === 'ai' }">{{ m.content }}</div>
-            <div v-else-if="m.msg_type === 'image'" class="bubble media"><img :src="mediaUrl(m.file_url)" @click="mediaUrl(m.file_url)" /></div>
-            <div v-else-if="m.msg_type === 'video'" class="bubble media"><video :src="mediaUrl(m.file_url)" controls playsinline /></div>
-            <div v-else-if="m.msg_type === 'file'" class="bubble file">
-              <a :href="mediaUrl(m.file_url)" :download="m.file_name" target="_blank">📎 {{ m.file_name || '下载文件' }}</a>
-            </div>
-            <div v-if="m.from_me" class="m-ava">
-              <img v-if="myAvatar" :src="myAvatar" />
-              <span v-else>{{ (myName || '我')[0] }}</span>
-            </div>
-          </div>
-          <span class="time">{{ m.time }}<template v-if="m.from_me && !isAI"> · <b :class="m.read ? 'read' : 'unread'">{{ m.read ? '已读' : '未读' }}</b></template></span>
+            <span class="time">
+              {{ m.time }}<template v-if="m.from_me && !isAI"> · <b :class="m.read ? 'read' : 'unread'">{{ m.read ? '已读' : '未读' }}</b></template>
+              <button v-if="m.from_me && !isAI && ['text','image','video','file'].includes(m.msg_type)" class="recall-btn" @click="recallMsg(m)">撤回</button>
+            </span>
+          </template>
         </div>
       </div>
       <div class="composer">
@@ -368,6 +395,9 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .m-ava.click:active { transform: scale(.92); }
 .time b.read { color: #1677ff; font-weight: normal; }
 .time b.unread { color: #aab2bd; font-weight: normal; }
+.recall-btn { background: none; border: none; color: #8b95a1; font-size: 11px; padding: 0; margin-left: 6px; text-decoration: underline; cursor: pointer; }
+.recall-btn:active { color: #f5222d; }
+.recall-line { align-self: center; color: #9aa5b1; font-size: 12px; background: rgba(0,0,0,.04); border-radius: 10px; padding: 4px 12px; margin: 0 auto 14px; }
 .mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 100; }
 .sheet { width: 100%; max-width: 480px; margin: 0 auto; background: #fff; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); }
 .card-head { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 14px; }
