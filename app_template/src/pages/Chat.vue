@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref, nextTick } from 'vue'
+import { onMounted, onUnmounted, ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
@@ -10,6 +10,8 @@ const toast = ref('')
 function toastMsg(m) { toast.value = m; setTimeout(() => { if (toast.value === m) toast.value = '' }, 2500) }
 
 const conversations = ref([])
+const contacts = ref([])
+const kw = ref('')
 const messages = ref([])
 const peerId = ref(null)
 const peerName = ref('')
@@ -26,6 +28,27 @@ async function loadConversations() {
   try { conversations.value = await api.get('/mobile/chat/conversations') }
   catch (e) { toastMsg(e.message) }
 }
+
+async function loadContacts() {
+  try { contacts.value = await api.get('/mobile/chat/contacts') }
+  catch { /* 静默失败，不影响会话列表 */ }
+}
+
+// 搜索：按昵称或手机号过滤（空关键词时展示全部会话）
+const filteredConvs = computed(() => {
+  const k = kw.value.trim().toLowerCase()
+  if (!k) return conversations.value
+  return conversations.value.filter(c => (c.display_name || '').toLowerCase().includes(k))
+})
+const matchedUsers = computed(() => {
+  const k = kw.value.trim().toLowerCase()
+  if (!k) return []
+  return contacts.value.filter(c => {
+    const name = (c.display_name || '').toLowerCase()
+    const phone = (c.phone || '')
+    return name.includes(k) || (phone && phone.includes(kw.value.trim()))
+  })
+})
 
 async function openChat(peer) {
   peerId.value = peer.id
@@ -84,12 +107,13 @@ async function sendFile(kind, event) {
   finally { sending.value = false }
 }
 
-function back() { peerId.value = null; router.replace('/chat'); loadConversations() }
+function back() { peerId.value = null; router.replace('/chat'); loadConversations(); loadContacts() }
 
 function mediaUrl(u) { return u.startsWith('http') ? u : u }
 
 onMounted(async () => {
   await loadConversations()
+  loadContacts()
   const pid = route.params.peerId
   if (pid != null) {
     const found = conversations.value.find(c => String(c.id) === String(pid))
@@ -108,15 +132,32 @@ onUnmounted(() => { clearInterval(timer) })
         <h1>消息</h1>
         <p>与好友聊天 · 文件互传 · AI 智能问答</p>
       </div>
-      <div v-if="!conversations.length" class="empty">还没有会话，去「我的」看看有哪些用户可以聊天</div>
-      <div v-for="c in conversations" :key="c.id" class="conv" @click="openChat(c)">
-        <div class="avatar" :class="{ ai: c.is_ai }">{{ c.is_ai ? '🤖' : (c.display_name || '用')[0] }}</div>
-        <div class="conv-main">
-          <div class="conv-top"><b>{{ c.display_name }}</b><span>{{ c.time }}</span></div>
-          <div class="conv-last">{{ c.last || '开始聊天吧' }}</div>
-        </div>
-        <span v-if="c.unread" class="badge">{{ c.unread }}</span>
+      <div class="search-bar">
+        <input v-model="kw" type="search" placeholder="搜索昵称或手机号，添加聊天" />
       </div>
+      <!-- 搜索到的用户（昵称/手机号匹配），点击直接开聊 -->
+      <template v-if="kw.trim()">
+        <div v-if="matchedUsers.length" class="search-tip">找到 {{ matchedUsers.length }} 位用户</div>
+        <div v-for="c in matchedUsers" :key="'u' + c.id" class="conv" @click="openChat(c)">
+          <div class="avatar" :class="{ ai: c.is_ai }">{{ c.is_ai ? '🤖' : (c.display_name || '用')[0] }}</div>
+          <div class="conv-main">
+            <div class="conv-top"><b>{{ c.display_name }}</b></div>
+            <div class="conv-last">{{ c.is_ai ? 'AI 智能问答' : (c.phone ? '📱 ' + c.phone : '点击开始聊天') }}</div>
+          </div>
+        </div>
+        <div v-if="!matchedUsers.length" class="empty">没有匹配「{{ kw }}」的用户，试试昵称或手机号</div>
+      </template>
+      <template v-else>
+        <div v-if="!conversations.length" class="empty">还没有会话，在上方搜索昵称或手机号添加聊天</div>
+        <div v-for="c in filteredConvs" :key="c.id" class="conv" @click="openChat(c)">
+          <div class="avatar" :class="{ ai: c.is_ai }">{{ c.is_ai ? '🤖' : (c.display_name || '用')[0] }}</div>
+          <div class="conv-main">
+            <div class="conv-top"><b>{{ c.display_name }}</b><span>{{ c.time }}</span></div>
+            <div class="conv-last">{{ c.last || '开始聊天吧' }}</div>
+          </div>
+          <span v-if="c.unread" class="badge">{{ c.unread }}</span>
+        </div>
+      </template>
     </div>
 
     <!-- 聊天室 -->
@@ -164,6 +205,10 @@ onUnmounted(() => { clearInterval(timer) })
 .hd { background: linear-gradient(135deg,#1e5fbf,#0e3f8c); color: #fff; padding: 24px 18px 20px; }
 .hd h1 { margin: 0; font-size: 22px; }
 .hd p { margin: 6px 0 0; font-size: 13px; opacity: .85; }
+.search-bar { padding: 10px 12px; background: #fff; border-bottom: 1px solid #eef0f4; }
+.search-bar input { width: 100%; box-sizing: border-box; height: 38px; border: 1px solid #dfe3ea; border-radius: 19px; padding: 0 16px; font-size: 14px; outline: none; background: #f7f9fc; }
+.search-bar input:focus { border-color: #1677ff; background: #fff; }
+.search-tip { padding: 10px 16px 2px; font-size: 12px; color: #8b95a1; }
 .conv { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: #fff; border-bottom: 1px solid #eef0f4; cursor: pointer; }
 .conv:active { background: #f7f9fc; }
 .avatar { width: 44px; height: 44px; border-radius: 50%; background: #dbeafe; color: #0e3f8c; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; flex-shrink: 0; }

@@ -24,6 +24,17 @@ const bindSent = ref('')
 const bindBusy = ref(false)
 const avatarInput = ref(null)
 const toast = ref('')
+const showQr = ref(false)
+const qrUrl = ref('')
+
+async function openQr() {
+  showQr.value = true
+  if (qrUrl.value) return
+  try {
+    const blob = await api.get('/mobile/chat/qrcode', { responseType: 'blob' })
+    qrUrl.value = URL.createObjectURL(blob)
+  } catch (e) { toastMsg(e.message); showQr.value = false }
+}
 
 async function load() {
   try { profile.value = await api.get('/mobile/profile') } catch { /* 401 已拦截 */ }
@@ -147,6 +158,11 @@ function toastMsg(msg) {
       <span class="arrow">{{ profile.bound_qq || '未绑定' }} ›</span>
     </div>
 
+    <div class="card row" @click="openQr">
+      <span>🪪</span><b>我的二维码</b>
+      <span class="arrow">扫码加我聊天 ›</span>
+    </div>
+
     <div class="card row" @click="router.push('/')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
@@ -193,6 +209,18 @@ function toastMsg(msg) {
       </div>
     </div>
 
+    <!-- 我的二维码弹窗 -->
+    <div v-if="showQr" class="mask" @click.self="showQr = false">
+      <div class="sheet qr-sheet">
+        <h3>我的二维码</h3>
+        <img v-if="qrUrl" class="qr-img" :src="qrUrl" alt="我的二维码" />
+        <div v-else class="qr-loading">生成中…</div>
+        <p class="qr-name">{{ profile.display_name || user.username }}</p>
+        <p class="hint">让对方用手机相机「扫一扫」，即可直接打开与你的聊天</p>
+        <button class="ghost" @click="showQr = false">关闭</button>
+      </div>
+    </div>
+
     <div v-if="toast" class="toast">{{ toast }}</div>
   </div>
 </template>
@@ -235,4 +263,8 @@ function toastMsg(msg) {
 .m-btn { width: 100%; height: 44px; border-radius: 22px; background: #2563eb; color: #fff; font-size: 15px; margin-bottom: 10px; }
 .m-btn:disabled { opacity: .55; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
+.qr-sheet { text-align: center; }
+.qr-img { width: 220px; height: 220px; display: block; margin: 4px auto 12px; border-radius: 12px; border: 1px solid #eef0f4; }
+.qr-loading { height: 220px; display: flex; align-items: center; justify-content: center; color: #9ca3af; }
+.qr-name { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
 </style>

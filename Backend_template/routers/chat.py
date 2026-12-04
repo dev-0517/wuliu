@@ -3,11 +3,13 @@
 AI 助手用 receiver_id=0 表示，发消息给它时后端自动调用通义千问并回写一条 ai 消息。
 上传文件存到 static/uploads/，经 /static/uploads/ 对外访问。
 """
+import io
 import os
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+import qrcode
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -51,12 +53,25 @@ def _peer_info(db: Session, peer: int):
 @router.get("/contacts")
 def contacts(user: User = Depends(current_user), db: Session = Depends(get_db)):
     """可选联系人：全部其他用户 + AI 助手（置顶）。"""
-    ai = {"id": 0, "display_name": "AI 智能助手", "avatar": "", "is_ai": True}
+    ai = {"id": 0, "display_name": "AI 智能助手", "avatar": "", "is_ai": True, "phone": ""}
     others = db.scalars(select(User).where(User.id != user.id).limit(100)).all()
     return [ai] + [{
         "id": u.id, "display_name": u.display_name or u.username,
         "avatar": u.avatar or "", "is_ai": False,
+        "phone": u.bound_phone or "",
     } for u in others]
+
+
+@router.get("/qrcode")
+def my_qrcode(request: Request, user: User = Depends(current_user)):
+    """我的专属二维码：内容为直达与我聊天的链接，手机相机扫码即可打开。"""
+    base = str(request.base_url).rstrip("/")
+    url = f"{base}/app/#/chat/{user.id}"
+    img = qrcode.make(url)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
 
 
 @router.get("/conversations")
