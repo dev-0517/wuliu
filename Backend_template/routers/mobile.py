@@ -318,8 +318,14 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
     if dup:
         print(f"[alipay] 订单{order_no}已有支付记录，跳过（幂等）")
         return
+    owner = db.scalar(select(User).where(or_(
+        User.username == order.receiver_phone,
+        User.bound_phone == order.receiver_phone)))
+    if not owner:
+        print(f"[alipay] 订单{order_no}找不到归属用户，跳过")
+        return
     amount = params.get("total_amount")
-    rec = Payment(order_id=order.id, user_id=order.user_id, method="alipay",
+    rec = Payment(order_id=order.id, user_id=owner.id, method="alipay",
                   amount=float(amount) if amount else _mall_amount(db, order))
     db.add(rec)
     db.commit()

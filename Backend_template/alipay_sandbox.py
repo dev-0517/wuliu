@@ -58,11 +58,14 @@ def sign(params: dict) -> str:
 
 
 def verify(params: dict) -> bool:
-    """验签（异步通知/同步回跳）。"""
+    """验签（异步通知/同步回跳）：签名串不含 sign 与 sign_type（支付宝官方规则）。"""
     sign_val = params.get("sign", "")
+    items = sorted((k, v) for k, v in params.items()
+                   if k not in ("sign", "sign_type") and v not in (None, ""))
+    data = "&".join(f"{k}={v}" for k, v in items).encode()
     try:
         _public_key().verify(base64.b64decode(sign_val),
-                             _join(params).encode(),
+                             data,
                              padding.PKCS1v15(), hashes.SHA256())
         return True
     except Exception:
