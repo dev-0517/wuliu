@@ -131,7 +131,7 @@ class Message(Base):
     __tablename__ = "messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    sender_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    sender_id: Mapped[int] = mapped_column(index=True)      # 发送者 id，0=AI 助手（不设外键）
     receiver_id: Mapped[int] = mapped_column(index=True)   # 对方用户 id，0=AI 助手
     content: Mapped[str] = mapped_column(Text, default="")   # 文本 / 文件说明
     msg_type: Mapped[str] = mapped_column(String(20), default="text")  # text/image/video/file/ai
@@ -139,5 +139,3 @@ class Message(Base):
     file_name: Mapped[str] = mapped_column(String(200), default="")
     is_read: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-
-    sender: Mapped[User] = relationship()
