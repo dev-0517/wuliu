@@ -4,6 +4,7 @@ import api from '../api'
 
 const items = ref([])
 const branches = ref([])
+const reviewMap = ref({})
 const error = ref('')
 const form = reactive({ name: '', phone: '', license_no: '', status: 'available', branch_id: null })
 
@@ -11,13 +12,23 @@ const statusLabels = { available: '待命', driving: '出车中', rest: '休息'
 
 async function load() {
   try {
-    const [d, b] = await Promise.all([api.get('/drivers'), api.get('/branches')])
+    const [d, b, reviews] = await Promise.all([
+      api.get('/drivers'), api.get('/branches'), api.get('/reviews?target_type=driver')
+    ])
     items.value = d
     branches.value = b
+    const m = {}
+    for (const r of reviews) {
+      ;(m[r.target_id] ||= []).push(r)
+    }
+    reviewMap.value = m
   } catch (e) {
     error.value = e.message
   }
 }
+
+const driverReviews = (id) => reviewMap.value[id] || []
+const goodCount = (id) => driverReviews(id).filter((r) => r.positive).length
 
 async function save() {
   error.value = ''
@@ -37,6 +48,10 @@ async function save() {
 const branchName = (id) => branches.value.find((b) => b.id === id)?.name || '—'
 onMounted(load)
 </script>
+
+<style scoped>
+.review-peek { margin-top: 6px; padding: 6px 8px; background: var(--bg); border-radius: 6px; font-size: 12px; line-height: 1.6; }
+</style>
 
 <template>
   <div>
@@ -75,6 +90,19 @@ onMounted(load)
         </div>
         <div class="card-row"><span class="k">驾照号</span><span>{{ d.license_no || '—' }}</span></div>
         <div class="card-row"><span class="k">归属网点</span><span>{{ branchName(d.branch_id) }}</span></div>
+        <div class="card-row"><span class="k">用户评价</span>
+          <span v-if="driverReviews(d.id).length">
+            <span class="badge" :class="goodCount(d.id) === driverReviews(d.id).length ? 'approved' : 'neutral'">
+              {{ goodCount(d.id) }} 好评 / {{ driverReviews(d.id).length }} 条
+            </span>
+          </span>
+          <span v-else class="muted">暂无评价</span>
+        </div>
+        <div v-if="driverReviews(d.id).length" class="review-peek">
+          <div v-for="r in driverReviews(d.id).slice(0, 2)" :key="r.id" class="muted">
+            {{ r.reviewer }} {{ '★'.repeat(r.rating) }} · {{ r.content }}
+          </div>
+        </div>
         <div class="card-foot"><span class="card-sub">查看详情 ›</span></div>
       </div>
     </div>
