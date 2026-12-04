@@ -126,6 +126,20 @@ class Payment(Base):
     user: Mapped[User] = relationship()
 
 
+class Review(Base):
+    """订单评价：可评价商品或司机，同一订单同一类型只能评价一次。"""
+    __tablename__ = "reviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    target_type: Mapped[str] = mapped_column(String(20), index=True)  # product / driver
+    target_id: Mapped[int] = mapped_column(index=True)
+    rating: Mapped[int] = mapped_column(Integer, default=5)            # 1~5，>=4 为好评
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class Message(Base):
     """用户间聊天消息；receiver_id=0 表示 AI 助手会话。"""
     __tablename__ = "messages"

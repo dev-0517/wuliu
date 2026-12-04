@@ -1,12 +1,16 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
 const route = useRoute()
+const router = useRouter()
 const order = ref(null)
 const tracks = ref([])
+const driverReviews = ref([])
 const error = ref('')
+const driverRating = ref(5)
+const driverContent = ref('')
 
 const STEPS = [
   { key: 'pending', label: '已下单' },
@@ -24,8 +28,35 @@ onMounted(async () => {
   try {
     order.value = await api.get(`/mobile/my-orders/${route.params.id}`)
     tracks.value = await api.get(`/mobile/my-orders/${route.params.id}/tracks`)
+    if (order.value.driver_id) {
+      driverReviews.value = await api.get(`/reviews?target_type=driver&target_id=${order.value.driver_id}&order_id=${order.value.id}`)
+    }
   } catch (e) { error.value = e.message }
 })
+
+const canReviewDriver = computed(() =>
+  order.value?.driver_id && ['transit', 'delivered'].includes(order.value.status) && !driverReviews.value.length)
+
+async function deleteOrder() {
+  if (!confirm('确认删除该订单？删除后不可恢复')) return
+  try {
+    await api.delete(`/mobile/my-orders/${route.params.id}`)
+    router.back()
+  } catch (e) { cancelMsg.value = e.message }
+}
+
+async function submitDriverReview() {
+  if (!driverContent.value.trim()) { cancelMsg.value = '请填写评价内容'; return }
+  try {
+    await api.post('/reviews', {
+      order_id: order.value.id, target_type: 'driver', target_id: order.value.driver_id,
+      rating: driverRating.value, content: driverContent.value.trim(),
+    })
+    driverContent.value = ''
+    driverReviews.value = await api.get(`/reviews?target_type=driver&target_id=${order.value.driver_id}&order_id=${order.value.id}`)
+    cancelMsg.value = '评价已提交'
+  } catch (e) { cancelMsg.value = e.message }
+}
 
 // 用户取消订单（待揽收状态可直接取消）
 const cancelMsg = ref('')
@@ -62,7 +93,22 @@ async function cancelOrder() {
           <div>收件：{{ order.receiver_address }}</div>
         </div>
         <button v-if="order.status === 'pending'" class="cancel-btn" @click="cancelOrder">取消订单</button>
+        <button v-if="order.status === 'pending' || order.status === 'cancelled'" class="delete-btn" @click="deleteOrder">删除订单</button>
         <div v-if="cancelMsg" class="muted" style="margin-top:8px">{{ cancelMsg }}</div>
+      </div>
+
+      <!-- 司机评价 -->
+      <div v-if="order.driver_id || driverReviews.length" class="card">
+        <b>司机评价</b>
+        <div v-for="r in driverReviews" :key="r.id" class="tl-item" style="padding-top:8px">
+          <div class="tl-note">{{ r.reviewer }} · {{ '★'.repeat(r.rating) }}{{ '☆'.repeat(5 - r.rating) }} <span v-if="r.positive" style="color:#16a34a">好评</span></div>
+          <div class="muted">{{ r.content }} · {{ r.created_at }}</div>
+        </div>
+        <div v-if="canReviewDriver" class="d-review-form">
+          <select v-model.number="driverRating"><option v-for="n in 5" :key="n" :value="n">{{ n }} 分</option></select>
+          <textarea v-model="driverContent" rows="2" placeholder="评价运输员服务…"></textarea>
+          <button class="m-btn" @click="submitDriverReview">提交评价</button>
+        </div>
       </div>
 
       <!-- 轨迹时间线 -->
@@ -108,4 +154,11 @@ async function cancelOrder() {
   width: 100%; height: 40px; margin-top: 12px; border-radius: 20px;
   background: #fef2f2; color: #dc2626; font-size: 14px;
 }
+.delete-btn {
+  width: 100%; height: 40px; margin-top: 8px; border-radius: 20px;
+  background: #f3f4f6; color: #6b7280; font-size: 14px;
+}
+.d-review-form { margin-top: 10px; }
+.d-review-form select, .d-review-form textarea { width: 100%; margin-bottom: 8px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.d-review-form select { width: 80px; }
 </style>

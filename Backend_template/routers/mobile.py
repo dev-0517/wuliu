@@ -189,6 +189,8 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
             "sender_address": o.sender_address, "receiver_address": o.receiver_address,
             "weight_kg": float(o.weight_kg), "role": role,
             "payable": payable, "paid": o.id in paid_ids,
+            "product_id": prod.id if prod else None,
+            "driver_id": o.driver_id,
             "amount": float(prod.price) if prod else 0.0,
             "expire_in": expire_in,
             "created_at": o.created_at.strftime("%m-%d %H:%M"),
@@ -207,6 +209,21 @@ def my_order_detail(oid: int, user: User = Depends(current_user), db: Session = 
 def my_order_tracks(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     order = _own_order(db, oid, user)
     return order.tracks
+
+
+@router.delete("/my-orders/{oid}")
+def delete_my_order(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """删除自己的待支付/已取消订单；已付款或已发货订单不允许删除。"""
+    order = _own_order(db, oid, user)
+    if order.status not in ("pending", "cancelled"):
+        raise HTTPException(409, "已发货订单不可删除")
+    active_pay = db.scalar(select(Payment).where(
+        Payment.order_id == oid, Payment.status.in_(["paid", "approved"])))
+    if active_pay:
+        raise HTTPException(409, "订单已付款，请联系管理员处理")
+    db.delete(order)
+    db.commit()
+    return {"ok": True, "message": "订单已删除"}
 
 
 # ---------- 寄快递 ----------

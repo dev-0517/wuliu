@@ -8,7 +8,7 @@ from sqlalchemy import text
 import models  # noqa: F401  确保模型注册到 metadata
 from config import CORS_ORIGINS
 from db import Base, SessionLocal, engine
-from routers import ai, album, auth, chat, map as map_router, mobile, orders, resources, stats
+from routers import ai, album, auth, chat, map as map_router, mobile, orders, resources, reviews, stats
 from seed import ensure_extra_fleet, seed
 
 
@@ -62,6 +62,7 @@ app.include_router(map_router.router, prefix="/api")
 app.include_router(mobile.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(album.router, prefix="/api")
+app.include_router(reviews.router, prefix="/api")
 from routers import payments
 app.include_router(payments.router, prefix="/api")
 

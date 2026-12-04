@@ -41,7 +41,35 @@ const address = ref(localStorage.getItem('wuliu_address') || '')
 
 // 商品详情弹窗
 const detail = ref(null)
-function openDetail(p) { detail.value = p }
+const detailStats = ref(null)
+const reviewRating = ref(5)
+const reviewContent = ref('')
+const reviewOrderId = ref(null)
+async function openDetail(p) {
+  detail.value = p
+  detailStats.value = null
+  try { detailStats.value = await api.get(`/mobile/products/${p.id}/stats`) } catch { /* 忽略 */ }
+}
+const reviewableOrders = computed(() => myOrders.value.filter(o =>
+  o.product_id === detail.value?.id &&
+  (o.paid || ['picked', 'transit', 'delivered'].includes(o.status)) &&
+  !(detailStats.value?.reviews || []).some(r => r.order_id === o.id)
+))
+async function submitReview() {
+  if (!reviewOrderId.value) { toastMsg('请选择要评价的订单'); return }
+  if (!reviewContent.value.trim()) { toastMsg('请填写评价内容'); return }
+  try {
+    await api.post('/reviews', {
+      order_id: reviewOrderId.value, target_type: 'product',
+      target_id: detail.value.id, rating: reviewRating.value,
+      content: reviewContent.value.trim(),
+    })
+    reviewContent.value = ''
+    reviewOrderId.value = null
+    detailStats.value = await api.get(`/mobile/products/${detail.value.id}/stats`)
+    toastMsg('评价已发布')
+  } catch (e) { toastMsg(e.message) }
+}
 function buyFromDetail() {
   const p = detail.value
   detail.value = null
@@ -239,6 +267,30 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
         <div class="d-points">
           <span class="d-tag">正品保障</span><span class="d-tag">发货可查</span><span class="d-tag">微信/支付宝</span>
         </div>
+        <div class="d-stats">
+          <b class="d-sec">订单评价</b>
+          <span v-if="detailStats">已有 {{ detailStats.order_count }} 人下单 · {{ detailStats.review_count }} 条评价<template v-if="detailStats.review_count"> · {{ detailStats.average_rating }} 分</template></span>
+          <span v-else class="muted">统计加载中…</span>
+        </div>
+        <div v-if="detailStats?.reviews?.length" class="d-reviews">
+          <div v-for="r in detailStats.reviews" :key="r.id" class="d-review">
+            <div><b>{{ r.reviewer }}</b> <span class="stars">{{ '★'.repeat(r.rating) }}{{ '☆'.repeat(5 - r.rating) }}</span> <span class="good" v-if="r.positive">好评</span></div>
+            <div class="muted">{{ r.content }} · {{ r.created_at }}</div>
+          </div>
+        </div>
+        <div v-else class="muted d-none">暂无评价，下单后可发表评论</div>
+        <div v-if="reviewableOrders.length" class="d-review-form">
+          <b class="d-sec">发表评价</b>
+          <select v-model.number="reviewOrderId">
+            <option :value="null">选择已购买订单</option>
+            <option v-for="o in reviewableOrders" :key="o.id" :value="o.id">{{ o.order_no }}</option>
+          </select>
+          <select v-model.number="reviewRating">
+            <option v-for="n in 5" :key="n" :value="n">{{ n }} 分</option>
+          </select>
+          <textarea v-model="reviewContent" rows="2" placeholder="说说商品怎么样…"></textarea>
+          <button class="ghost" @click="submitReview">提交评价</button>
+        </div>
         <button class="m-btn" @click="buyFromDetail">立即购买</button>
         <button class="ghost" @click="detail = null">关闭</button>
       </div>
@@ -356,4 +408,15 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .d-para { font-size: 13px; color: #4b5563; line-height: 1.8; margin-bottom: 8px; }
 .d-points { display: flex; gap: 8px; margin-bottom: 16px; }
 .d-tag { background: #f0f5ff; color: #2563eb; font-size: 12px; padding: 4px 10px; border-radius: 6px; }
+.d-stats { text-align: left; font-size: 13px; margin-bottom: 8px; }
+.d-stats .d-sec { margin-bottom: 2px; }
+.d-reviews { text-align: left; max-height: 180px; overflow-y: auto; margin-bottom: 10px; }
+.d-review { padding: 8px 10px; border-radius: 8px; background: #f9fafb; margin-bottom: 6px; font-size: 13px; }
+.d-review .muted { font-size: 12px; text-align: left; margin: 3px 0 0; }
+.stars { color: #f59e0b; }
+.good { color: #16a34a; font-size: 12px; }
+.d-none { text-align: left; font-size: 13px; margin-bottom: 10px; }
+.d-review-form { text-align: left; background: #f9fafb; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
+.d-review-form select, .d-review-form textarea { width: 100%; margin-bottom: 8px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.d-review-form select { width: 60%; }
 </style>

@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from db import get_db
-from models import Order, Payment, Track, User
+from models import Driver, Order, Payment, Track, User, Vehicle
 from schemas import OrderDetail, OrderIn, OrderOut, Page, StatusIn, TrackOut
 from security import current_user, require_admin
 
@@ -106,6 +106,16 @@ def change_status(oid: int, payload: StatusIn, db: Session = Depends(get_db), _:
         if not approved:
             raise HTTPException(409, "该商城订单用户尚未完成付款（支付未审核通过），不能揽收/派发，请先在「支付审核」确认收款")
     obj.status = payload.status
+    # 签收后释放司机与车辆，后续订单才能继续自动派单
+    if payload.status == "delivered":
+        if obj.driver_id:
+            driver = db.get(Driver, obj.driver_id)
+            if driver:
+                driver.status = "available"
+        if obj.vehicle_id:
+            car = db.get(Vehicle, obj.vehicle_id)
+            if car:
+                car.status = "idle"
     db.add(Track(order_id=obj.id, status=payload.status, location=payload.location, note=payload.note))
     db.commit()
     db.refresh(obj)

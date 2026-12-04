@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import get_db
-from models import Branch, Driver, Order, User, Vehicle
+from models import Branch, Driver, Order, Review, User, Vehicle
 from schemas import BranchIn, BranchOut, DriverIn, DriverOut, VehicleIn, VehicleOut
 from security import current_user, require_admin
 
@@ -144,10 +144,18 @@ def driver_detail(did: int, db: Session = Depends(get_db), _: User = Depends(cur
     orders = db.scalars(
         select(Order).where(Order.driver_id == did).order_by(Order.id.desc()).limit(8)
     ).all()
+    from routers.reviews import _review_out
+    reviews = db.scalars(select(Review).where(
+        Review.target_type == "driver", Review.target_id == did
+    ).order_by(Review.id.desc()).limit(50)).all()
+    good = sum(1 for r in reviews if r.rating >= 4)
     return {
         "driver": obj,
         "branch_name": branch.name if branch else "",
         "orders": [_order_brief(o) for o in orders],
+        "reviews": [_review_out(r, db) for r in reviews],
+        "good_count": good,
+        "total_reviews": len(reviews),
     }
 
 

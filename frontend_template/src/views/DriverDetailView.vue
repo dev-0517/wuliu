@@ -107,6 +107,24 @@ onMounted(load)
     <p v-if="error" class="err">{{ error }}</p>
 
     <div class="panel">
+      <div class="page-head">
+        <h3>用户评价</h3>
+        <span class="muted">{{ detail.good_count || 0 }} 条好评 / 共 {{ detail.total_reviews || 0 }} 条</span>
+      </div>
+      <div v-if="detail.reviews?.length" class="review-list">
+        <div v-for="r in detail.reviews" :key="r.id" class="review-item">
+          <div class="card-title">
+            <span>{{ r.reviewer }}</span>
+            <span class="badge" :class="r.positive ? 'approved' : 'neutral'">{{ '★'.repeat(r.rating) }}{{ '☆'.repeat(5 - r.rating) }} {{ r.positive ? '好评' : '差评' }}</span>
+          </div>
+          <div class="muted">{{ r.content }}</div>
+          <div class="card-foot"><span>{{ r.order_no }}</span><span>{{ r.created_at }}</span></div>
+        </div>
+      </div>
+      <div v-else class="empty">暂无用户评价</div>
+    </div>
+
+    <div class="panel">
       <div class="page-head"><h3>承运运单</h3></div>
       <div class="card-grid" v-if="detail.orders.length">
         <div v-for="o in detail.orders" :key="o.id" class="card-item" @click="$router.push(`/orders/${o.id}`)">
@@ -125,3 +143,10 @@ onMounted(load)
   <div v-else-if="error" class="empty">{{ error }}</div>
   <div v-else class="empty">加载中…</div>
 </template>
+
+<style scoped>
+.review-list { display: grid; gap: 10px; }
+.review-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.review-item .muted { margin: 6px 0; }
+.review-item .card-foot { display: flex; justify-content: space-between; font-size: 12px; }
+</style>

@@ -28,6 +28,8 @@ services:
         condition: service_healthy
     ports:
       - "80:8000"
+    volumes:
+      - upload-data:/app/static/uploads
     env_file:
       - ./Backend_template/.env
     environment:
@@ -42,3 +44,4 @@ services:
 
 volumes:
   mysql-data:
+  upload-data:

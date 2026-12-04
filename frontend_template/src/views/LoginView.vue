@@ -207,6 +207,11 @@ const markers = [
   { name: '杭州', lon: 120.15, lat: 30.28 },
   { name: '上海', lon: 121.47, lat: 31.23 },
   { name: '南京', lon: 118.78, lat: 32.06 },
+  { name: '北京', lon: 116.39, lat: 39.91 },
+  { name: '广州', lon: 113.26, lat: 23.12 },
+  { name: '深圳', lon: 114.07, lat: 22.62 },
+  { name: '俄罗斯', lon: 37.62, lat: 55.75 },
+  { name: '美国', lon: -74.006, lat: 40.7128 },
 ]
 </script>
 
