@@ -40,23 +40,23 @@ def _overview(db: Session) -> str:
     }, ensure_ascii=False)
 
 
-@router.post("/ask")
-def ask(body: AskIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+def ask_qwen(question: str, history: list[dict], db: Session) -> str:
+    """通义千问问答（供 /ai/ask 与聊天页 AI 助手共用）。"""
     if not API_KEY:
-        return {"answer": "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"}
+        return "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"
 
     system = (
-        "你是物流管理系统「智慧物流全球通」的 AI 运营助手。"
+        "你是物流管理系统「智慧物流全球通」的 AI 助手。"
         "用简体中文回答，语气专业友好，回答简洁。"
         "涉及数据时优先使用下面提供的系统实时数据；数据里没有的就基于物流行业常识回答。"
         "排版要求：用 Markdown，可用 ### 小标题、**加粗**、- 列表和 | 表格 | 让回答清晰易读，"
         "不要输出代码块。\n\n系统实时数据：" + _overview(db)
     )
     messages = [{"role": "system", "content": system}]
-    for m in body.history[-6:]:
+    for m in history[-6:]:
         if m.get("role") in ("user", "assistant") and m.get("content"):
             messages.append({"role": m["role"], "content": str(m["content"])[:2000]})
-    messages.append({"role": "user", "content": body.question[:2000]})
+    messages.append({"role": "user", "content": question[:2000]})
 
     payload = json.dumps({
         "model": MODEL,
@@ -72,7 +72,11 @@ def ask(body: AskIn, db: Session = Depends(get_db), _: User = Depends(current_us
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.load(resp)
-        answer = data["choices"][0]["message"]["content"].strip()
+        return data["choices"][0]["message"]["content"].strip()
     except Exception as exc:  # noqa: BLE001
-        answer = f"AI 服务暂时不可用，请稍后再试。（{exc}）"
-    return {"answer": answer}
+        return f"AI 服务暂时不可用，请稍后再试。（{exc}）"
+
+
+@router.post("/ask")
+def ask(body: AskIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
+    return {"answer": ask_qwen(body.question, body.history, db)}
