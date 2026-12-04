@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import jsQR from 'jsqr'
 import api from '../api'
 
 const route = useRoute()
@@ -15,13 +16,23 @@ const kw = ref('')
 const messages = ref([])
 const peerId = ref(null)
 const peerName = ref('')
+const peerAvatar = ref('')
 const isAI = ref(false)
+const myAvatar = ref('')
+const myName = ref('')
 const text = ref('')
 const sending = ref(false)
 const listEl = ref(null)
 const imgInput = ref(null)
 const videoInput = ref(null)
 const fileInput = ref(null)
+// 扫一扫（摄像头）
+const scanning = ref(false)
+const scanErr = ref('')
+const videoEl = ref(null)
+let scanStream = null
+let scanTimer = null
+const scanCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
 let timer = null
 
 async function loadConversations() {
@@ -32,6 +43,14 @@ async function loadConversations() {
 async function loadContacts() {
   try { contacts.value = await api.get('/mobile/chat/contacts') }
   catch { /* 静默失败，不影响会话列表 */ }
+}
+
+async function loadMyProfile() {
+  try {
+    const p = await api.get('/mobile/profile')
+    myAvatar.value = p.avatar || ''
+    myName.value = p.display_name || me.username || '我'
+  } catch { /* 401 已全局拦截 */ }
 }
 
 // 搜索：按昵称或手机号过滤（空关键词时展示全部会话）
@@ -53,6 +72,7 @@ const matchedUsers = computed(() => {
 async function openChat(peer) {
   peerId.value = peer.id
   peerName.value = peer.display_name
+  peerAvatar.value = peer.avatar || ''
   isAI.value = !!peer.is_ai
   await loadMessages()
   router.replace(`/chat/${peer.id}`)
@@ -107,21 +127,76 @@ async function sendFile(kind, event) {
   finally { sending.value = false }
 }
 
-function back() { peerId.value = null; router.replace('/chat'); loadConversations(); loadContacts() }
+function back() { peerId.value = null; peerAvatar.value = ''; router.replace('/chat'); loadConversations(); loadContacts() }
 
 function mediaUrl(u) { return u.startsWith('http') ? u : u }
 
+// —— 扫一扫：打开后置摄像头，逐帧解码二维码 ——
+async function openScanner() {
+  scanErr.value = ''
+  if (!navigator.mediaDevices?.getUserMedia) {
+    scanErr.value = '当前页面不是 HTTPS，浏览器禁止使用摄像头。请用 https:// 地址访问后再试，或使用系统相机「扫一扫」扫描对方二维码。'
+    scanning.value = true
+    return
+  }
+  scanning.value = true
+  try {
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+    await nextTick()
+    if (videoEl.value) {
+      videoEl.value.srcObject = scanStream
+      videoEl.value.play().catch(() => {})
+    }
+    scanTimer = setInterval(tickScan, 250)
+  } catch (e) {
+    scanErr.value = '无法打开摄像头：' + (e.message || '权限被拒绝，请检查浏览器授权')
+  }
+}
+
+function tickScan() {
+  const v = videoEl.value
+  if (!v || !scanCanvas || v.readyState < 2 || !v.videoWidth) return
+  scanCanvas.width = v.videoWidth
+  scanCanvas.height = v.videoHeight
+  const ctx = scanCanvas.getContext('2d')
+  ctx.drawImage(v, 0, 0)
+  const frame = ctx.getImageData(0, 0, scanCanvas.width, scanCanvas.height)
+  const code = jsQR(frame.data, frame.width, frame.height)
+  if (code && code.data) handleScan(code.data)
+}
+
+function handleScan(raw) {
+  const m = raw.match(/chat\/(\d+)/)
+  const uid = m ? Number(m[1]) : (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) : null)
+  closeScanner()
+  if (uid == null) { toastMsg('二维码不是本平台的用户码'); return }
+  if (uid === me.id) { toastMsg('这是你自己的二维码'); return }
+  const found = contacts.value.find(c => c.id === uid)
+  openChat(found || { id: uid, display_name: `用户${uid}`, is_ai: uid === 0 })
+}
+
+function closeScanner() {
+  scanning.value = false
+  scanErr.value = ''
+  if (scanTimer) { clearInterval(scanTimer); scanTimer = null }
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null }
+}
+
 onMounted(async () => {
+  loadMyProfile()
   await loadConversations()
-  loadContacts()
+  await loadContacts()
   const pid = route.params.peerId
   if (pid != null) {
-    const found = conversations.value.find(c => String(c.id) === String(pid))
-    await openChat(found || { id: Number(pid), display_name: `用户${pid}`, is_ai: Number(pid) === 0 })
+    // 从会话/联系人里补全头像与昵称（扫码或直接输入链接进入时）
+    const conv = conversations.value.find(c => String(c.id) === String(pid))
+    const c = contacts.value.find(x => String(x.id) === String(pid))
+    const peer = conv ? { ...conv, avatar: c?.avatar || '' } : (c || { id: Number(pid), display_name: `用户${pid}`, is_ai: Number(pid) === 0 })
+    await openChat(peer)
   }
   timer = setInterval(() => { if (peerId.value != null) loadMessages(true); else loadConversations() }, 4000)
 })
-onUnmounted(() => { clearInterval(timer) })
+onUnmounted(() => { clearInterval(timer); closeScanner() })
 </script>
 
 <template>
@@ -129,8 +204,13 @@ onUnmounted(() => { clearInterval(timer) })
     <!-- 会话列表 -->
     <div v-if="peerId == null" class="wrap">
       <div class="hd">
-        <h1>消息</h1>
-        <p>与好友聊天 · 文件互传 · AI 智能问答</p>
+        <div class="hd-row">
+          <div>
+            <h1>消息</h1>
+            <p>与好友聊天 · 文件互传 · AI 智能问答</p>
+          </div>
+          <button class="scan-entry" @click="openScanner">▣ 扫一扫</button>
+        </div>
       </div>
       <div class="search-bar">
         <input v-model="kw" type="search" placeholder="搜索昵称或手机号，添加聊天" />
@@ -170,11 +250,21 @@ onUnmounted(() => { clearInterval(timer) })
       <div ref="listEl" class="msgs">
         <div v-if="!messages.length" class="empty">发条消息开始聊天吧{{ isAI ? '，AI 助手随时为你解答' : '' }}</div>
         <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.from_me }">
-          <div v-if="m.msg_type === 'text' || m.msg_type === 'ai'" class="bubble" :class="{ ai: m.msg_type === 'ai' }">{{ m.content }}</div>
-          <div v-else-if="m.msg_type === 'image'" class="bubble media"><img :src="mediaUrl(m.file_url)" @click="mediaUrl(m.file_url)" /></div>
-          <div v-else-if="m.msg_type === 'video'" class="bubble media"><video :src="mediaUrl(m.file_url)" controls playsinline /></div>
-          <div v-else-if="m.msg_type === 'file'" class="bubble file">
-            <a :href="mediaUrl(m.file_url)" :download="m.file_name" target="_blank">📎 {{ m.file_name || '下载文件' }}</a>
+          <div class="msg-row">
+            <div v-if="!m.from_me" class="m-ava" :class="{ ai: isAI }">
+              <img v-if="!isAI && peerAvatar" :src="peerAvatar" />
+              <span v-else>{{ isAI ? '🤖' : (peerName || '用')[0] }}</span>
+            </div>
+            <div v-if="m.msg_type === 'text' || m.msg_type === 'ai'" class="bubble" :class="{ ai: m.msg_type === 'ai' }">{{ m.content }}</div>
+            <div v-else-if="m.msg_type === 'image'" class="bubble media"><img :src="mediaUrl(m.file_url)" @click="mediaUrl(m.file_url)" /></div>
+            <div v-else-if="m.msg_type === 'video'" class="bubble media"><video :src="mediaUrl(m.file_url)" controls playsinline /></div>
+            <div v-else-if="m.msg_type === 'file'" class="bubble file">
+              <a :href="mediaUrl(m.file_url)" :download="m.file_name" target="_blank">📎 {{ m.file_name || '下载文件' }}</a>
+            </div>
+            <div v-if="m.from_me" class="m-ava">
+              <img v-if="myAvatar" :src="myAvatar" />
+              <span v-else>{{ (myName || '我')[0] }}</span>
+            </div>
           </div>
           <span class="time">{{ m.time }}</span>
         </div>
@@ -196,6 +286,15 @@ onUnmounted(() => { clearInterval(timer) })
     </div>
 
     <div v-if="toast" class="toast">{{ toast }}</div>
+
+    <!-- 扫一扫（摄像头） -->
+    <div v-if="scanning" class="scan-mask">
+      <button class="scan-close" @click="closeScanner">✕ 关闭</button>
+      <video v-if="!scanErr" ref="videoEl" class="scan-video" playsinline muted autoplay></video>
+      <div v-if="!scanErr" class="scan-box"></div>
+      <div v-if="scanErr" class="scan-msg">{{ scanErr }}</div>
+      <div v-else class="scan-hint">对准对方的「我的二维码」，自动识别并打开聊天</div>
+    </div>
   </div>
 </template>
 
@@ -209,6 +308,9 @@ onUnmounted(() => { clearInterval(timer) })
 .search-bar input { width: 100%; box-sizing: border-box; height: 38px; border: 1px solid #dfe3ea; border-radius: 19px; padding: 0 16px; font-size: 14px; outline: none; background: #f7f9fc; }
 .search-bar input:focus { border-color: #1677ff; background: #fff; }
 .search-tip { padding: 10px 16px 2px; font-size: 12px; color: #8b95a1; }
+.hd-row { display: flex; align-items: center; justify-content: space-between; }
+.scan-entry { background: rgba(255,255,255,.18); color: #fff; border: 1px solid rgba(255,255,255,.45); border-radius: 18px; padding: 8px 14px; font-size: 14px; white-space: nowrap; }
+.scan-entry:active { background: rgba(255,255,255,.3); }
 .conv { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: #fff; border-bottom: 1px solid #eef0f4; cursor: pointer; }
 .conv:active { background: #f7f9fc; }
 .avatar { width: 44px; height: 44px; border-radius: 50%; background: #dbeafe; color: #0e3f8c; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; flex-shrink: 0; }
@@ -226,7 +328,12 @@ onUnmounted(() => { clearInterval(timer) })
 .msgs { flex: 1; overflow-y: auto; padding: 14px; }
 .msg { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 14px; }
 .msg.mine { align-items: flex-end; }
-.bubble { max-width: 78%; background: #fff; padding: 10px 13px; border-radius: 12px 12px 12px 2px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+.msg-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; }
+.msg.mine .msg-row { justify-content: flex-end; }
+.m-ava { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: #dbeafe; color: #0e3f8c; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: bold; }
+.m-ava.ai { background: #ede9fe; }
+.m-ava img { width: 100%; height: 100%; object-fit: cover; }
+.bubble { max-width: 72%; background: #fff; padding: 10px 13px; border-radius: 12px 12px 12px 2px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .mine .bubble { background: #dbeafe; border-radius: 12px 12px 2px 12px; }
 .bubble.ai { background: #ede9fe; }
 .bubble.media { padding: 6px; }
@@ -242,4 +349,10 @@ onUnmounted(() => { clearInterval(timer) })
 .send:disabled { opacity: .5; }
 .hide { display: none; }
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 8px 16px; border-radius: 20px; font-size: 13px; z-index: 99; }
+.scan-mask { position: fixed; inset: 0; background: #000; z-index: 200; display: flex; align-items: center; justify-content: center; }
+.scan-video { width: 100%; height: 100%; object-fit: cover; }
+.scan-box { position: absolute; left: 50%; top: 50%; width: 240px; height: 240px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 12px; box-shadow: 0 0 0 2000px rgba(0,0,0,.35); }
+.scan-close { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 16px; background: rgba(255,255,255,.15); color: #fff; border: none; border-radius: 18px; padding: 8px 14px; font-size: 14px; z-index: 2; }
+.scan-hint { position: absolute; bottom: calc(40px + env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; color: #fff; font-size: 14px; }
+.scan-msg { color: #fff; padding: 0 24px; text-align: center; font-size: 14px; line-height: 1.8; }
 </style>
