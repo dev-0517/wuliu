@@ -157,7 +157,7 @@ function detectKind(name) {
   return 'file'
 }
 
-// 撤回（2 分钟内）/ 删除（超过 2 分钟，仅自己不可见）：双击确认，避免原生 confirm 在部分手机浏览器被禁用
+// 撤回（自己发的、2 分钟内）/ 删除（不想看的消息，仅自己不可见）：双击确认
 const pendingRecall = ref(null)
 let recallTimer = null
 function recallMsg(m) {
@@ -169,10 +169,17 @@ function recallMsg(m) {
   }
   pendingRecall.value = null
   clearTimeout(recallTimer)
-  const url = m.expired ? `/mobile/chat/delete/${m.id}` : `/mobile/chat/recall/${m.id}`
+  const canRecall = m.from_me && !isAI.value && !m.expired  // 只有自己发的、未超时、非 AI 会话才能撤回
+  const url = canRecall ? `/mobile/chat/recall/${m.id}` : `/mobile/chat/delete/${m.id}`
   api.post(url)
     .then(() => loadMessages())
     .catch(e => toastMsg(e.message))
+}
+
+function btnLabel(m) {
+  const canRecall = m.from_me && !isAI.value && !m.expired
+  if (pendingRecall.value === m.id) return canRecall ? '再点一次确认撤回' : '再点一次确认删除'
+  return canRecall ? '撤回' : '删除'
 }
 
 // —— 扫一扫：打开后置摄像头，逐帧解码二维码 ——
@@ -315,7 +322,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
             </div>
             <span class="time">
               {{ m.time }}<template v-if="m.from_me && !isAI"> · <b :class="m.read ? 'read' : 'unread'">{{ m.read ? '已读' : '未读' }}</b></template>
-              <button v-if="m.from_me && !isAI && ['text','image','video','file'].includes(m.msg_type)" class="recall-btn" :class="{ danger: pendingRecall === m.id }" @click="recallMsg(m)">{{ pendingRecall === m.id ? (m.expired ? '再点一次确认删除' : '再点一次确认撤回') : (m.expired ? '删除' : '撤回') }}</button>
+              <button v-if="['text','image','video','file'].includes(m.msg_type)" class="recall-btn" :class="{ danger: pendingRecall === m.id }" @click="recallMsg(m)">{{ btnLabel(m) }}</button>
             </span>
           </template>
         </div>
