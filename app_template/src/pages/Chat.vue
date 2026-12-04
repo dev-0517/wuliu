@@ -82,9 +82,9 @@ async function loadMessages(silent = false) {
   if (peerId.value == null) return
   try {
     const rows = await api.get(`/mobile/chat/messages/${peerId.value}`)
-    // 数量变化或已读状态变化时刷新（已读状态不能只看数量）
-    const sig = rows.map(r => `${r.id}:${r.read ? 1 : 0}`).join('|')
-    const oldSig = messages.value.map(r => `${r.id}:${r.read ? 1 : 0}`).join('|')
+    // 数量 / 已读 / 消息类型（撤回）任一变化都要刷新
+    const sig = rows.map(r => `${r.id}:${r.read ? 1 : 0}:${r.msg_type}`).join('|')
+    const oldSig = messages.value.map(r => `${r.id}:${r.read ? 1 : 0}:${r.msg_type}`).join('|')
     if (rows.length !== messages.value.length || sig !== oldSig || !silent) {
       const grew = rows.length > messages.value.length
       messages.value = rows
@@ -157,13 +157,21 @@ function detectKind(name) {
   return 'file'
 }
 
-// 撤回自己发的消息（2 分钟内）
-async function recallMsg(m) {
-  if (!confirm('撤回这条消息？')) return
-  try {
-    await api.post(`/mobile/chat/recall/${m.id}`)
-    await loadMessages()
-  } catch (e) { toastMsg(e.message) }
+// 撤回自己发的消息（2 分钟内）：双击确认，避免原生 confirm 在部分手机浏览器被禁用
+const pendingRecall = ref(null)
+let recallTimer = null
+function recallMsg(m) {
+  if (pendingRecall.value !== m.id) {
+    pendingRecall.value = m.id
+    clearTimeout(recallTimer)
+    recallTimer = setTimeout(() => { pendingRecall.value = null }, 3000)
+    return
+  }
+  pendingRecall.value = null
+  clearTimeout(recallTimer)
+  api.post(`/mobile/chat/recall/${m.id}`)
+    .then(() => loadMessages())
+    .catch(e => toastMsg(e.message))
 }
 
 // —— 扫一扫：打开后置摄像头，逐帧解码二维码 ——
@@ -306,7 +314,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
             </div>
             <span class="time">
               {{ m.time }}<template v-if="m.from_me && !isAI"> · <b :class="m.read ? 'read' : 'unread'">{{ m.read ? '已读' : '未读' }}</b></template>
-              <button v-if="m.from_me && !isAI && ['text','image','video','file'].includes(m.msg_type)" class="recall-btn" @click="recallMsg(m)">撤回</button>
+              <button v-if="m.from_me && !isAI && ['text','image','video','file'].includes(m.msg_type)" class="recall-btn" :class="{ danger: pendingRecall === m.id }" @click="recallMsg(m)">{{ pendingRecall === m.id ? '再点一次确认撤回' : '撤回' }}</button>
             </span>
           </template>
         </div>
@@ -396,6 +404,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .time b.read { color: #1677ff; font-weight: normal; }
 .time b.unread { color: #aab2bd; font-weight: normal; }
 .recall-btn { background: none; border: none; color: #8b95a1; font-size: 11px; padding: 0; margin-left: 6px; text-decoration: underline; cursor: pointer; }
+.recall-btn.danger { color: #f5222d; font-weight: bold; }
 .recall-btn:active { color: #f5222d; }
 .recall-line { align-self: center; color: #9aa5b1; font-size: 12px; background: rgba(0,0,0,.04); border-radius: 10px; padding: 4px 12px; margin: 0 auto 14px; }
 .mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 100; }
