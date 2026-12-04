@@ -82,11 +82,26 @@ async function loadMessages(silent = false) {
   if (peerId.value == null) return
   try {
     const rows = await api.get(`/mobile/chat/messages/${peerId.value}`)
-    if (rows.length !== messages.value.length || !silent) {
+    // 数量变化或已读状态变化时刷新（已读状态不能只看数量）
+    const sig = rows.map(r => `${r.id}:${r.read ? 1 : 0}`).join('|')
+    const oldSig = messages.value.map(r => `${r.id}:${r.read ? 1 : 0}`).join('|')
+    if (rows.length !== messages.value.length || sig !== oldSig || !silent) {
+      const grew = rows.length > messages.value.length
       messages.value = rows
-      scrollBottom()
+      if (grew || !silent) scrollBottom()
     }
   } catch (e) { if (!silent) toastMsg(e.message) }
+}
+
+// 对方资料卡（隐私脱敏）
+const showCard = ref(false)
+const card = ref(null)
+async function openCard() {
+  if (isAI.value) { toastMsg('AI 助手没有个人资料'); return }
+  try {
+    card.value = await api.get(`/mobile/chat/user-card/${peerId.value}`)
+    showCard.value = true
+  } catch (e) { toastMsg(e.message) }
 }
 
 function scrollBottom() {
@@ -251,7 +266,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
         <div v-if="!messages.length" class="empty">发条消息开始聊天吧{{ isAI ? '，AI 助手随时为你解答' : '' }}</div>
         <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.from_me }">
           <div class="msg-row">
-            <div v-if="!m.from_me" class="m-ava" :class="{ ai: isAI }">
+            <div v-if="!m.from_me" class="m-ava" :class="{ ai: isAI, click: !isAI }" @click="openCard">
               <img v-if="!isAI && peerAvatar" :src="peerAvatar" />
               <span v-else>{{ isAI ? '🤖' : (peerName || '用')[0] }}</span>
             </div>
@@ -266,7 +281,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
               <span v-else>{{ (myName || '我')[0] }}</span>
             </div>
           </div>
-          <span class="time">{{ m.time }}</span>
+          <span class="time">{{ m.time }}<template v-if="m.from_me && !isAI"> · <b :class="m.read ? 'read' : 'unread'">{{ m.read ? '已读' : '未读' }}</b></template></span>
         </div>
       </div>
       <div class="composer">
@@ -283,6 +298,23 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
       <input ref="imgInput" type="file" accept="image/*" class="hide" @change="sendFile('image', $event)" />
       <input ref="videoInput" type="file" accept="video/*" class="hide" @change="sendFile('video', $event)" />
       <input ref="fileInput" type="file" class="hide" @change="sendFile('file', $event)" />
+    </div>
+
+    <!-- 对方资料卡（隐私脱敏） -->
+    <div v-if="showCard && card" class="mask" @click.self="showCard = false">
+      <div class="sheet">
+        <div class="card-head">
+          <img v-if="card.avatar" class="card-ava" :src="card.avatar" />
+          <div v-else class="card-ava">{{ (card.display_name || '用')[0] }}</div>
+          <b class="card-name">{{ card.display_name }}</b>
+          <span class="card-since">注册于 {{ card.member_since }}</span>
+        </div>
+        <div class="card-row"><span>📱 手机号</span><b>{{ card.phone_masked || '未绑定' }}</b><i>🔒 隐私</i></div>
+        <div class="card-row"><span>💚 微信</span><b>{{ card.has_wechat ? '已绑定' : '未绑定' }}</b><i>🔒 昵称不可见</i></div>
+        <div class="card-row"><span>💙 QQ</span><b>{{ card.has_qq ? '已绑定' : '未绑定' }}</b><i>🔒 昵称不可见</i></div>
+        <p class="card-note">🔒 登录账号、完整手机号、社交昵称为对方隐私信息，仅展示脱敏结果</p>
+        <button class="card-close" @click="showCard = false">关闭</button>
+      </div>
     </div>
 
     <div v-if="toast" class="toast">{{ toast }}</div>
@@ -332,6 +364,22 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .msg.mine .msg-row { justify-content: flex-end; }
 .m-ava { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: #dbeafe; color: #0e3f8c; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: bold; }
 .m-ava.ai { background: #ede9fe; }
+.m-ava.click { cursor: pointer; }
+.m-ava.click:active { transform: scale(.92); }
+.time b.read { color: #1677ff; font-weight: normal; }
+.time b.unread { color: #aab2bd; font-weight: normal; }
+.mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 100; }
+.sheet { width: 100%; max-width: 480px; margin: 0 auto; background: #fff; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); }
+.card-head { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 14px; }
+.card-ava { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: #dbeafe; color: #0e3f8c; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: bold; }
+.card-name { font-size: 17px; }
+.card-since { color: #8b95a1; font-size: 12px; }
+.card-row { display: flex; align-items: center; gap: 10px; padding: 12px 4px; border-bottom: 1px solid #f0f2f6; font-size: 14px; }
+.card-row span { width: 80px; color: #6b7280; }
+.card-row b { flex: 1; }
+.card-row i { font-style: normal; color: #c0c6cf; font-size: 12px; }
+.card-note { color: #9aa5b1; font-size: 12px; line-height: 1.7; margin: 12px 0; }
+.card-close { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
 .m-ava img { width: 100%; height: 100%; object-fit: cover; }
 .bubble { max-width: 72%; background: #fff; padding: 10px 13px; border-radius: 12px 12px 12px 2px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
 .mine .bubble { background: #dbeafe; border-radius: 12px 12px 2px 12px; }

@@ -121,7 +121,28 @@ def messages(peer_id: int, user: User = Depends(current_user), db: Session = Dep
         "id": m.id, "from_me": m.sender_id == user.id, "msg_type": m.msg_type,
         "content": m.content, "file_url": m.file_url, "file_name": m.file_name,
         "time": m.created_at.strftime("%H:%M") if m.created_at else "",
+        "read": bool(m.is_read),  # 我发的消息：对方是否已读
     } for m in rows]
+
+
+@router.get("/user-card/{peer_id}")
+def user_card(peer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """对方资料卡：带隐私脱敏——只返回昵称/头像/注册月份/脱敏手机号/绑定状态，
+    登录账号、完整手机号、微信 QQ 昵称均为隐私，不下发。"""
+    u = db.get(User, peer_id)
+    if not u:
+        raise HTTPException(404, "用户不存在")
+    phone = u.bound_phone or ""
+    masked = phone[:3] + "****" + phone[7:] if len(phone) == 11 else ""
+    return {
+        "id": u.id,
+        "display_name": u.display_name or u.username,
+        "avatar": u.avatar or "",
+        "member_since": u.created_at.strftime("%Y-%m") if u.created_at else "",
+        "phone_masked": masked,
+        "has_wechat": bool(u.bound_wechat),
+        "has_qq": bool(u.bound_qq),
+    }
 
 
 class SendIn(BaseModel):
