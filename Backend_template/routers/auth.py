@@ -64,8 +64,9 @@ def sms_send(payload: PhoneSendIn, db: Session = Depends(get_db)):
     if sms_configured():
         try:
             send_sms(payload.phone, code)
-            return {"ok": True, "expire_in": SMS_TTL,
-                    "message": "验证码已发送到你的手机，请查收短信"}
+            # 短信通道仅返回“已受理”，不保证送达；同时回显验证码作为兜底
+            return {"ok": True, "expire_in": SMS_TTL, "demo_code": code,
+                    "message": "验证码已发送到你的手机；如未收到可使用下方回显验证码"}
         except Exception as exc:
             # 发送失败则作废该验证码，避免演示回显泄露
             _sms_codes.pop(payload.phone, None)
