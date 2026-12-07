@@ -30,9 +30,7 @@ const payProduct = ref(null)
 const payOrder = ref(null)      // { order_id, amount }
 const payMethod = ref('wechat')
 const payQr = ref('')
-const aliQr = ref('')           // 支付宝当面付二维码（data URL）
-const aliPayUrl = ref('')       // 备用：支付宝收银台链接
-const payStep = ref('pick')     // pick=选方式 / qr=收款码 / ali=支付宝扫码 / done=已提交
+const payStep = ref('pick')     // pick=选支付方式 / qr=扫码付款 / done=已提交
 const payBusy = ref(false)
 const myPays = ref([])
 
@@ -154,19 +152,8 @@ async function chooseMethod(m) {
   payMethod.value = m
   payBusy.value = true
   try {
-    // 支付宝：优先用当面付二维码（本地渲染，绕开沙箱收银台二维码故障）
+    // 支付宝：直接跳沙箱收银台真实付款（回调自动记账）；沙箱异常时回落收款码
     if (m === 'alipay') {
-      const q = await api.get(`/mobile/alipay/qr/${payOrder.value.order_id}`).catch(() => null)
-      if (q && q.ok && q.qr) {
-        aliQr.value = q.qr
-        sessionStorage.setItem('ali_return_oid', String(payOrder.value.order_id))
-        // 备用收银台链接（手机收银台更稳定）
-        const g = await api.get(`/mobile/alipay/pay/${payOrder.value.order_id}`).catch(() => null)
-        aliPayUrl.value = g?.url || ''
-        payStep.value = 'ali'
-        return
-      }
-      // 当面付不可用 → 回落收银台跳转
       const g = await api.get(`/mobile/alipay/pay/${payOrder.value.order_id}`).catch(() => null)
       if (g && g.url) {
         sessionStorage.setItem('ali_return_oid', String(payOrder.value.order_id))
@@ -334,16 +321,6 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <button class="ghost" @click="payModal = false">取消</button>
         </template>
 
-        <template v-else-if="payStep === 'ali'">
-          <h3>支付宝扫码付款</h3>
-          <p class="muted">支付金额：<b class="price">¥{{ payOrder?.amount }}</b></p>
-          <img class="qr" :src="aliQr" alt="支付宝收款码" />
-          <p class="muted">请用<strong>支付宝 APP</strong> 扫一扫付款<br/>付款后系统自动入账，刷新「支付记录」即可看到</p>
-          <button class="m-btn" :disabled="payBusy" @click="confirmPaid">我已完成支付</button>
-          <a v-if="aliPayUrl" class="ghost link" :href="aliPayUrl">打不开二维码？改用浏览器付款 →</a>
-          <button class="ghost" @click="payModal = false">稍后再付</button>
-        </template>
-
         <template v-else-if="payStep === 'qr'">
           <h3>{{ methodLabel(payMethod) }}扫码付款</h3>
           <img class="qr" :src="payQr" alt="收款码" />
@@ -408,7 +385,6 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .m-btn.alipay { background: #1677ff; }
 .m-btn:disabled { opacity: .55; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
-.ghost.link { display: flex; align-items: center; justify-content: center; text-decoration: none; color: #2563eb; margin-top: 8px; }
 .addr-input {
   width: 100%; border: 1px solid #e5e7eb; border-radius: 10px;
   padding: 10px 12px; font-size: 14px; margin-bottom: 14px; resize: none;
