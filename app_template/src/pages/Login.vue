@@ -268,13 +268,56 @@ async function mockScan() {
 .st.ok { color: #059669; font-weight: 600; }
 .demo { font-size: 12px; color: #d97706; margin: 10px 0; }
 
+/* ---------- 手机端：上半屏图片 + 下方上滑式表单卡片 ---------- */
 @media (max-width: 760px) {
-  .login-page { padding: 0; align-items: stretch; background: #fff; }
-  .login-card { width: 100%; min-height: 100vh; border-radius: 0; box-shadow: none; flex-direction: column; }
-  .showcase { flex: none; min-height: 200px; padding: 24px; }
-  .showcase h1 { font-size: 22px; margin: 12px 0 8px; }
-  .showcase p { font-size: 12px; }
-  .form-side { flex: 1; align-items: flex-start; padding: 26px 22px 40px; }
-  .form-wrap { max-width: 100%; }
+  .login-page {
+    display: block;
+    padding: 0;
+    background: #0f2347;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  .login-card {
+    display: block;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .showcase {
+    height: 38vh;
+    min-height: 260px;
+    padding: 28px 22px 60px;
+    border-radius: 0 0 24px 24px;
+  }
+  .showcase::before {
+    background: linear-gradient(180deg, rgba(11, 26, 56, .30) 0%, rgba(11, 26, 56, .55) 62%, rgba(11, 26, 56, .88) 100%);
+  }
+  .showcase h1 { font-size: 24px; margin: 12px 0 8px; }
+  .showcase p { font-size: 12px; line-height: 1.7; }
+
+  .form-side {
+    display: block;
+    margin-top: -32px;
+    min-height: calc(100vh - 38vh + 32px);
+    padding: 46px 20px calc(30px + env(safe-area-inset-bottom));
+    background: #fff;
+    border-radius: 24px 24px 0 0;
+    box-shadow: 0 -8px 24px rgba(15, 35, 70, .12);
+  }
+  .form-wrap { max-width: none; }
+  .form-wrap h2 { font-size: 20px; letter-spacing: 1px; }
+  .intro { margin: 6px 0 22px; }
+  .field-block { margin-bottom: 16px; }
+  .field-label { font-size: 13px; margin-bottom: 6px; }
+  .field-input { height: 48px; font-size: 16px; border-radius: 10px; }
+  .code-row { gap: 8px; }
+  .sms { width: 108px; height: 48px; font-size: 13px; border-radius: 10px; }
+  .primary { height: 48px; border-radius: 10px; font-size: 16px; }
+  .signup { margin-top: 12px; }
+  .divider { margin: 22px 0 18px; }
+  .ico { width: 44px; height: 44px; font-size: 14px; }
 }
 </style>
