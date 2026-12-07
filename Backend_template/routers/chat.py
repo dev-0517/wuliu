@@ -213,9 +213,13 @@ def conversations(user: User = Depends(current_user), db: Session = Depends(get_
         select(Message).where(or_(Message.sender_id == user.id, Message.receiver_id == user.id))
         .order_by(Message.id.desc()).limit(1000)
     ).scalars().all()
+    deleted = set(db.scalars(select(Friend.friend_id).where(
+        Friend.user_id == user.id, Friend.status == "deleted")).all())
     seen = {}
     for m in rows:
         peer = m.receiver_id if m.sender_id == user.id else m.sender_id
+        if peer in deleted:  # 已删除好友不再出现在消息列表
+            continue
         if peer not in seen:
             seen[peer] = m
     out = []
