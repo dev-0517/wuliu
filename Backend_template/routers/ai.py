@@ -4,12 +4,12 @@ import urllib.request
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from config import BASE_DIR
 from db import get_db
-from models import Branch, Driver, Order, User, Vehicle
+from models import Branch, Driver, Order, Payment, User, Vehicle
 from security import current_user
 
 router = APIRouter(prefix="/ai", tags=["AI 助手"])
@@ -40,17 +40,47 @@ def _overview(db: Session) -> str:
     }, ensure_ascii=False)
 
 
-def ask_qwen(question: str, history: list[dict], db: Session) -> str:
+def _user_overview(db: Session, user: User | None) -> str:
+    """当前提问用户的个人数据：快递、支付等，让回答能结合本人实际情况。"""
+    if not user:
+        return "{}"
+    phones = {user.username, user.bound_phone} - {""}
+    conds = [or_(Order.sender_phone == p, Order.receiver_phone == p) for p in phones]
+    rows = db.scalars(select(Order).where(or_(*conds)).order_by(Order.created_at.desc()).limit(10)).all() if conds else []
+    my_orders = [{
+        "单号": o.order_no, "货物": o.goods, "状态": o.status,
+        "重量kg": float(o.weight_kg or 0),
+        "角色": "收件" if o.receiver_phone in phones else "寄件",
+        "寄件地址": o.sender_address, "收件地址": o.receiver_address,
+    } for o in rows]
+    pays = dict(db.execute(
+        select(Payment.status, func.count()).where(Payment.user_id == user.id).group_by(Payment.status)
+    ).all())
+    return json.dumps({
+        "昵称": user.display_name or user.username,
+        "账号": user.username,
+        "绑定手机号": user.bound_phone or "未绑定",
+        "我的快递": my_orders,
+        "我的支付记录": pays,
+    }, ensure_ascii=False)
+
+
+def ask_qwen(question: str, history: list[dict], db: Session, user: User | None = None) -> str:
     """通义千问问答（供 /ai/ask 与聊天页 AI 助手共用）。"""
     if not API_KEY:
         return "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"
 
     system = (
-        "你是物流管理系统「智慧物流全球通」的 AI 助手。"
-        "用简体中文回答，语气专业友好，回答简洁。"
-        "涉及数据时优先使用下面提供的系统实时数据；数据里没有的就基于物流行业常识回答。"
+        "你是「智运到家」APP 的 AI 助手，既懂本平台的物流业务，也是通用智能助手。"
+        "用简体中文回答，语气专业友好，回答简洁但有用。"
+        "当用户问题涉及本人快递、订单、账户或平台运营数据时，必须优先依据下面提供的真实数据回答，"
+        "不要编造数据；数据里没有的内容可以按常识推断并说明。"
+        "当用户问的是其他领域的问题（学习、生活、编程、闲聊等）时，像普通 AI 助手一样正常回答，"
+        "不要强行扯到物流或本平台，也不要说自己是物流专用助手。"
+        "注意区分：下面的「系统实时数据」是平台整体情况，「当前用户数据」只属于提问的这个人，不要混为一谈。"
         "排版要求：用 Markdown，可用 ### 小标题、**加粗**、- 列表和 | 表格 | 让回答清晰易读，"
-        "不要输出代码块。\n\n系统实时数据：" + _overview(db)
+        "不要输出代码块。\n\n"
+        "系统实时数据：" + _overview(db) + "\n\n当前用户数据：" + _user_overview(db, user)
     )
     messages = [{"role": "system", "content": system}]
     for m in history[-6:]:
@@ -78,5 +108,5 @@ def ask_qwen(question: str, history: list[dict], db: Session) -> str:
 
 
 @router.post("/ask")
-def ask(body: AskIn, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    return {"answer": ask_qwen(body.question, body.history, db)}
+def ask(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return {"answer": ask_qwen(body.question, body.history, db, user)}

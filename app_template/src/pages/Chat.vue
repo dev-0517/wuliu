@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref, computed, nextTick } from 'vue'
+import { onMounted, onUnmounted, ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import jsQR from 'jsqr'
 import api from '../api'
@@ -12,6 +12,11 @@ function toastMsg(m) { toast.value = m; setTimeout(() => { if (toast.value === m
 
 const conversations = ref([])
 const contacts = ref([])
+const searchResults = ref([])
+const friendRequests = ref([])
+const showRequests = ref(false)
+const knownRequestIds = ref([])
+const isFriend = ref(true)
 const kw = ref('')
 const messages = ref([])
 const peerId = ref(null)
@@ -59,14 +64,13 @@ const filteredConvs = computed(() => {
   if (!k) return conversations.value
   return conversations.value.filter(c => (c.display_name || '').toLowerCase().includes(k))
 })
-const matchedUsers = computed(() => {
-  const k = kw.value.trim().toLowerCase()
-  if (!k) return []
-  return contacts.value.filter(c => {
-    const name = (c.display_name || '').toLowerCase()
-    const phone = (c.phone || '')
-    return name.includes(k) || (phone && phone.includes(kw.value.trim()))
-  })
+const matchedUsers = computed(() => searchResults.value)
+
+watch(kw, async (v) => {
+  const k = v.trim()
+  if (!k) { searchResults.value = []; return }
+  try { searchResults.value = await api.get(`/mobile/chat/search?q=${encodeURIComponent(k)}`) }
+  catch { searchResults.value = [] }
 })
 
 async function openChat(peer) {
@@ -74,8 +78,53 @@ async function openChat(peer) {
   peerName.value = peer.display_name
   peerAvatar.value = peer.avatar || ''
   isAI.value = !!peer.is_ai
+  isFriend.value = !!peer.is_ai || peer.relation === 'friend' || contacts.value.some(c => c.id === peer.id)
   await loadMessages()
   router.replace(`/chat/${peer.id}`)
+}
+
+async function requestFriend(peer) {
+  try {
+    const r = await api.post(`/mobile/chat/friend/request/${peer.id}`, {})
+    toastMsg(r.message)
+    peer.relation = r.status
+    searchResults.value = [...searchResults.value]
+    if (r.status === 'friend') {
+      contacts.value = await api.get('/mobile/chat/contacts')
+      isFriend.value = true
+    }
+  } catch (e) { toastMsg(e.message) }
+}
+
+async function loadFriendRequests() {
+  try {
+    const rows = await api.get('/mobile/chat/friend/requests')
+    const fresh = rows.filter(r => !knownRequestIds.value.includes(r.id))
+    friendRequests.value = rows
+    if (fresh.length) showRequests.value = true
+    knownRequestIds.value = rows.map(r => r.id)
+  } catch { /* 静默 */ }
+}
+
+async function handleRequest(r, accept) {
+  try {
+    const res = await api.post(`/mobile/chat/friend/handle/${r.id}`, { accept })
+    toastMsg(res.message)
+    friendRequests.value = friendRequests.value.filter(x => x.id !== r.id)
+    knownRequestIds.value = knownRequestIds.value.filter(x => x !== r.id)
+    contacts.value = await api.get('/mobile/chat/contacts')
+    loadConversations()
+  } catch (e) { toastMsg(e.message) }
+}
+
+async function deleteFriend() {
+  if (!confirm('确认删除该好友？删除后需要重新申请才能聊天，聊天记录会保留。')) return
+  try {
+    const r = await api.post(`/mobile/chat/friend/delete/${card.value.id}`, {})
+    toastMsg(r.message)
+    showCard.value = false
+    back()
+  } catch (e) { toastMsg(e.message) }
 }
 
 async function loadMessages(silent = false) {
@@ -239,6 +288,7 @@ onMounted(async () => {
   loadMyProfile()
   await loadConversations()
   await loadContacts()
+  await loadFriendRequests()
   const pid = route.params.peerId
   if (pid != null) {
     // 从会话/联系人里补全头像与昵称（扫码或直接输入链接进入时）
@@ -247,7 +297,10 @@ onMounted(async () => {
     const peer = conv ? { ...conv, avatar: c?.avatar || '' } : (c || { id: Number(pid), display_name: `用户${pid}`, is_ai: Number(pid) === 0 })
     await openChat(peer)
   }
-  timer = setInterval(() => { if (peerId.value != null) loadMessages(true); else loadConversations() }, 4000)
+  timer = setInterval(() => {
+    if (peerId.value != null) loadMessages(true)
+    else { loadConversations(); loadFriendRequests() }
+  }, 4000)
 })
 onUnmounted(() => { clearInterval(timer); closeScanner() })
 </script>
@@ -271,12 +324,16 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
       <!-- 搜索到的用户（昵称/手机号匹配），点击直接开聊 -->
       <template v-if="kw.trim()">
         <div v-if="matchedUsers.length" class="search-tip">找到 {{ matchedUsers.length }} 位用户</div>
-        <div v-for="c in matchedUsers" :key="'u' + c.id" class="conv" @click="openChat(c)">
-          <div class="avatar" :class="{ ai: c.is_ai }">{{ c.is_ai ? '🤖' : (c.display_name || '用')[0] }}</div>
-          <div class="conv-main">
+        <div v-for="c in matchedUsers" :key="'u' + c.id" class="conv">
+          <div class="avatar" :class="{ ai: c.is_ai }" @click="openChat(c)">{{ c.is_ai ? '🤖' : (c.display_name || '用')[0] }}</div>
+          <div class="conv-main" @click="openChat(c)">
             <div class="conv-top"><b>{{ c.display_name }}</b></div>
-            <div class="conv-last">{{ c.is_ai ? 'AI 智能问答' : (c.phone ? '📱 ' + c.phone : '点击开始聊天') }}</div>
+            <div class="conv-last">{{ c.is_ai ? 'AI 智能问答' : (c.phone ? '📱 ' + c.phone : '点击头像查看资料') }}</div>
           </div>
+          <button v-if="c.relation === 'none'" class="add-btn" @click="requestFriend(c)">＋ 申请</button>
+          <span v-else-if="c.relation === 'outgoing'" class="rel-tip">已申请</span>
+          <span v-else-if="c.relation === 'incoming'" class="rel-tip">待你同意</span>
+          <span v-else-if="c.relation === 'friend'" class="rel-tip">好友</span>
         </div>
         <div v-if="!matchedUsers.length" class="empty">没有匹配「{{ kw }}」的用户，试试昵称或手机号</div>
       </template>
@@ -299,7 +356,9 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
         <button class="back" @click="back">‹ 返回</button>
         <b>{{ peerName }}</b>
         <span class="ai-tag" v-if="isAI">AI</span>
+        <button v-else-if="!isFriend" class="room-add" @click="requestFriend({ id: peerId, relation: 'none' })">＋ 申请好友</button>
       </div>
+      <div v-if="!isAI && !isFriend" class="friend-tip">你们还不是好友，对方同意后才能聊天</div>
       <div ref="listEl" class="msgs">
         <div v-if="!messages.length" class="empty">发条消息开始聊天吧{{ isAI ? '，AI 助手随时为你解答' : '' }}</div>
         <div v-for="m in messages" :key="m.id" class="msg" :class="{ mine: m.from_me }">
@@ -366,7 +425,25 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
           <p v-else class="card-note" style="margin:6px 0 0">TA 还没有公开照片</p>
         </div>
         <p class="card-note">🔒 登录账号、完整手机号、社交昵称为对方隐私信息，仅展示脱敏结果</p>
+        <button v-if="card.is_friend" class="card-delete" @click="deleteFriend">删除好友</button>
         <button class="card-close" @click="showCard = false">关闭</button>
+      </div>
+    </div>
+
+    <!-- 新好友申请弹窗 -->
+    <div v-if="showRequests && friendRequests.length" class="mask" @click.self="showRequests = false">
+      <div class="sheet">
+        <h3>🔔 新的好友申请</h3>
+        <div v-for="r in friendRequests" :key="r.id" class="card-row">
+          <div class="avatar">{{ (r.display_name || '用')[0] }}</div>
+          <div class="conv-main">
+            <b>{{ r.display_name }}</b>
+            <div class="conv-last">{{ r.note || '申请添加你为好友' }} · {{ r.created_at }}</div>
+          </div>
+          <button class="req-ok" @click="handleRequest(r, true)">同意</button>
+          <button class="req-no" @click="handleRequest(r, false)">拒绝</button>
+        </div>
+        <button class="card-close" @click="showRequests = false">稍后处理</button>
       </div>
     </div>
 
@@ -405,6 +482,14 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .conv-top span { color: #9aa5b1; font-size: 12px; }
 .conv-last { color: #8b95a1; font-size: 13px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .badge { background: #f5222d; color: #fff; font-size: 11px; border-radius: 10px; padding: 1px 7px; }
+.add-btn { background: #1677ff; color: #fff; border: none; border-radius: 16px; padding: 6px 12px; font-size: 12px; white-space: nowrap; }
+.rel-tip { color: #8b95a1; font-size: 12px; white-space: nowrap; }
+.room-add { margin-left: auto; background: rgba(255,255,255,.18); color: #fff; border: 1px solid rgba(255,255,255,.5); border-radius: 16px; padding: 5px 12px; font-size: 12px; }
+.friend-tip { background: #fff7e6; color: #ad6800; font-size: 12px; padding: 8px 14px; text-align: center; }
+.card-delete { width: 100%; height: 40px; border-radius: 20px; background: #fef2f2; color: #dc2626; margin-bottom: 10px; }
+.req-ok { background: #1677ff; color: #fff; border: none; border-radius: 14px; padding: 5px 12px; font-size: 12px; }
+.req-no { background: #f3f4f6; color: #6b7280; border: none; border-radius: 14px; padding: 5px 12px; font-size: 12px; }
+.sheet h3 { margin: 0 0 8px; font-size: 16px; }
 .empty { text-align: center; color: #9aa5b1; padding: 40px 20px; font-size: 14px; }
 .room { display: flex; flex-direction: column; height: 100vh; padding-bottom: 60px; }
 .room-hd { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #0e3f8c; color: #fff; }

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from db import Base
@@ -154,6 +154,30 @@ class Message(Base):
     is_read: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     deleted_by: Mapped[str] = mapped_column(String(64), default="")  # 逗号分隔的用户 id，谁删了这条消息（仅自己不可见）
+
+
+class Friend(Base):
+    """双向好友关系：每对好友存两条记录，便于按 user_id 查询。"""
+    __tablename__ = "friends"
+    __table_args__ = (UniqueConstraint("user_id", "friend_id", name="uq_friend_pair"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    friend_id: Mapped[int] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active / deleted
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class FriendRequest(Base):
+    """好友申请：status = pending / accepted / rejected。"""
+    __tablename__ = "friend_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    applicant_id: Mapped[int] = mapped_column(index=True)
+    target_id: Mapped[int] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    note: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class Photo(Base):

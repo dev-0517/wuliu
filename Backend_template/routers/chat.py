@@ -11,12 +11,12 @@ from pathlib import Path
 import qrcode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from config import BASE_DIR
 from db import bj_now, get_db
-from models import Message, User
+from models import Friend, FriendRequest, Message, User
 from routers.ai import ask_qwen
 from security import current_user
 
@@ -50,16 +50,148 @@ def _peer_info(db: Session, peer: int):
             "avatar": u.avatar if u else "", "is_ai": False}
 
 
+def _friend_ids(db: Session, uid: int) -> set[int]:
+    return set(db.scalars(select(Friend.friend_id).where(
+        Friend.user_id == uid, Friend.status == "active")).all())
+
+
+def _legacy_peers(db: Session, uid: int) -> set[int]:
+    """历史会话视为已建立关系，避免老用户升级后聊天中断；被删除的好友除外。"""
+    rows = db.execute(select(Message.sender_id, Message.receiver_id).where(
+        or_(Message.sender_id == uid, Message.receiver_id == uid))).all()
+    peers = {r.receiver_id if r.sender_id == uid else r.sender_id for r in rows} - {uid, 0}
+    deleted = set(db.scalars(select(Friend.friend_id).where(
+        Friend.user_id == uid, Friend.status == "deleted")).all())
+    return peers - deleted
+
+
+def _set_friend(db: Session, a: int, b: int, status: str) -> None:
+    for uid, fid in ((a, b), (b, a)):
+        row = db.scalar(select(Friend).where(Friend.user_id == uid, Friend.friend_id == fid))
+        if row:
+            row.status = status
+        else:
+            db.add(Friend(user_id=uid, friend_id=fid, status=status))
+
+
+def _pub_user(u: User) -> dict:
+    return {"id": u.id, "display_name": u.display_name or u.username,
+            "avatar": u.avatar or "", "is_ai": False, "phone": u.bound_phone or ""}
+
+
 @router.get("/contacts")
 def contacts(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """可选联系人：全部其他用户 + AI 助手（置顶）。"""
+    """联系人：AI 助手 + 好友 + 历史会话对象（未同意申请的人不出现在这里）。"""
     ai = {"id": 0, "display_name": "AI 智能助手", "avatar": "", "is_ai": True, "phone": ""}
-    others = db.scalars(select(User).where(User.id != user.id).limit(100)).all()
-    return [ai] + [{
-        "id": u.id, "display_name": u.display_name or u.username,
-        "avatar": u.avatar or "", "is_ai": False,
-        "phone": u.bound_phone or "",
-    } for u in others]
+    allowed = _friend_ids(db, user.id) | _legacy_peers(db, user.id)
+    if not allowed:
+        return [ai]
+    others = db.scalars(select(User).where(User.id != user.id, User.id.in_(allowed)).limit(100)).all()
+    return [ai] + [_pub_user(u) for u in others]
+
+
+@router.get("/search")
+def search_users(q: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """搜索可添加的用户：昵称、账号或绑定手机号，并带回当前好友/申请状态。"""
+    k = q.strip()
+    if not k:
+        return []
+    like = f"%{k}%"
+    rows = db.scalars(select(User).where(
+        User.id != user.id,
+        or_(User.display_name.like(like), User.username.like(like), User.bound_phone.like(like)),
+    ).limit(20)).all()
+    friends = _friend_ids(db, user.id)
+    incoming = set(db.scalars(select(FriendRequest.applicant_id).where(
+        FriendRequest.target_id == user.id, FriendRequest.status == "pending")).all())
+    outgoing = set(db.scalars(select(FriendRequest.target_id).where(
+        FriendRequest.applicant_id == user.id, FriendRequest.status == "pending")).all())
+    out = []
+    for u in rows:
+        item = _pub_user(u)
+        item["relation"] = ("friend" if u.id in friends else
+                            "incoming" if u.id in incoming else
+                            "outgoing" if u.id in outgoing else "none")
+        out.append(item)
+    return out
+
+
+@router.post("/friend/request/{peer_id}")
+def friend_request(peer_id: int, note: str = "", user: User = Depends(current_user),
+                   db: Session = Depends(get_db)):
+    """发送好友申请；若对方也申请过我，则自动互相成为好友。"""
+    if peer_id == user.id or peer_id == 0:
+        raise HTTPException(400, "不能添加自己或 AI 助手")
+    target = db.get(User, peer_id)
+    if not target:
+        raise HTTPException(404, "用户不存在")
+    if peer_id in _friend_ids(db, user.id) or peer_id in _legacy_peers(db, user.id):
+        return {"ok": True, "status": "friend", "message": "对方已经是你的好友"}
+    pending = db.scalar(select(FriendRequest).where(
+        FriendRequest.applicant_id == user.id, FriendRequest.target_id == peer_id,
+        FriendRequest.status == "pending"))
+    if pending:
+        return {"ok": True, "status": "pending", "message": "申请已发送，请等待对方同意"}
+    reverse = db.scalar(select(FriendRequest).where(
+        FriendRequest.applicant_id == peer_id, FriendRequest.target_id == user.id,
+        FriendRequest.status == "pending"))
+    if reverse:
+        reverse.status = "accepted"
+        _set_friend(db, user.id, peer_id, "active")
+        db.commit()
+        return {"ok": True, "status": "friend", "message": "对方也已申请你，你们已成为好友"}
+    db.add(FriendRequest(applicant_id=user.id, target_id=peer_id, status="pending", note=note[:200]))
+    db.commit()
+    return {"ok": True, "status": "pending", "message": "好友申请已发送，等待对方同意"}
+
+
+@router.get("/friend/requests")
+def friend_requests(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """我收到的待处理好友申请。"""
+    rows = db.scalars(select(FriendRequest).where(
+        FriendRequest.target_id == user.id, FriendRequest.status == "pending")
+        .order_by(FriendRequest.id.desc()).limit(50)).all()
+    out = []
+    for r in rows:
+        u = db.get(User, r.applicant_id)
+        out.append({"id": r.id, "applicant_id": r.applicant_id,
+                    "display_name": (u.display_name or u.username) if u else f"用户{r.applicant_id}",
+                    "avatar": u.avatar if u else "", "note": r.note,
+                    "created_at": r.created_at.strftime("%m-%d %H:%M") if r.created_at else ""})
+    return out
+
+
+class HandleFriendIn(BaseModel):
+    accept: bool = True
+
+
+@router.post("/friend/handle/{request_id}")
+def handle_friend_request(request_id: int, body: HandleFriendIn,
+                          user: User = Depends(current_user), db: Session = Depends(get_db)):
+    r = db.get(FriendRequest, request_id)
+    if not r or r.status != "pending":
+        raise HTTPException(404, "申请不存在或已处理")
+    if r.target_id != user.id:
+        raise HTTPException(403, "只能处理发给自己的申请")
+    if body.accept:
+        r.status = "accepted"
+        _set_friend(db, user.id, r.applicant_id, "active")
+    else:
+        r.status = "rejected"
+    db.commit()
+    return {"ok": True, "message": "已同意好友申请" if body.accept else "已拒绝"}
+
+
+@router.post("/friend/delete/{peer_id}")
+def delete_friend(peer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """删除好友（双方关系同时解除，历史聊天记录保留）。"""
+    _set_friend(db, user.id, peer_id, "deleted")
+    for r in db.scalars(select(FriendRequest).where(
+            or_(and_(FriendRequest.applicant_id == user.id, FriendRequest.target_id == peer_id),
+                and_(FriendRequest.applicant_id == peer_id, FriendRequest.target_id == user.id)))).all():
+        db.delete(r)
+    db.commit()
+    return {"ok": True, "message": "已删除好友"}
 
 
 @router.get("/qrcode")
@@ -152,6 +284,7 @@ def user_card(peer_id: int, user: User = Depends(current_user), db: Session = De
         "phone_masked": masked,
         "has_wechat": bool(u.bound_wechat),
         "has_qq": bool(u.bound_qq),
+        "is_friend": peer_id in _friend_ids(db, user.id) or peer_id in _legacy_peers(db, user.id),
     }
 
 
@@ -172,8 +305,12 @@ def send(body: SendIn, user: User = Depends(current_user), db: Session = Depends
         raise HTTPException(400, "消息类型不支持")
     if body.msg_type == "text" and not body.content.strip():
         raise HTTPException(400, "消息内容不能为空")
-    if body.receiver_id != 0 and not db.get(User, body.receiver_id):
-        raise HTTPException(404, "联系人不存在")
+    if body.receiver_id != 0:
+        if not db.get(User, body.receiver_id):
+            raise HTTPException(404, "联系人不存在")
+        allowed = _friend_ids(db, user.id) | _legacy_peers(db, user.id)
+        if body.receiver_id not in allowed:
+            raise HTTPException(403, "请先添加对方为好友，等对方同意后才能聊天")
 
     msg = Message(sender_id=user.id, receiver_id=body.receiver_id, content=body.content[:2000],
                   msg_type=body.msg_type, file_url=body.file_url, file_name=body.file_name,
@@ -191,7 +328,7 @@ def send(body: SendIn, user: User = Depends(current_user), db: Session = Depends
         ).order_by(Message.id.desc()).limit(12)).all()[::-1]
         h = [{"role": "user" if m.sender_id == user.id else "assistant", "content": m.content}
              for m in history if m.msg_type in ("text", "ai")]
-        answer = ask_qwen(body.content or "请看一下这个文件", h, db)
+        answer = ask_qwen(body.content or "请看一下这个文件", h, db, user)
         reply = Message(sender_id=0, receiver_id=user.id, content=answer, msg_type="ai", is_read=0)
         db.add(reply)
         db.commit()

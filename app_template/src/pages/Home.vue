@@ -8,13 +8,15 @@ const user = JSON.parse(localStorage.getItem('app_user') || '{}')
 const orders = ref([])
 const loading = ref(true)
 const videos = [
-  { title: '干线运输', src: '/promo/highway.mp4', poster: '/promo/highway.jpg' },
-  { title: '智慧仓储', src: '/promo/warehouse.mp4', poster: '/promo/warehouse.jpg' },
-  { title: '数据驱动', src: '/promo/data.mp4', poster: '/promo/data.jpg' },
+  { title: '干线运输', src: '/app/promo/highway.mp4', poster: '/app/promo/highway.jpg' },
+  { title: '智慧仓储', src: '/app/promo/warehouse.mp4', poster: '/app/promo/warehouse.jpg' },
+  { title: '数据驱动', src: '/app/promo/data.mp4', poster: '/app/promo/data.jpg' },
 ]
 const videoIdx = ref(0)
 const player = ref(null)
 const autoPlay = ref(true)
+const videoFailed = ref(false)
+const videoKey = ref(0)
 
 const STATUS_ICON = { pending: '📥', picked: '📮', transit: '🚚', delivered: '✅', exception: '⚠️' }
 
@@ -39,9 +41,26 @@ function play(e) {
 // 播完自动切下一条，循环轮播
 function onEnded() {
   videoIdx.value = (videoIdx.value + 1) % videos.length
+  videoFailed.value = false
+  videoKey.value++
   requestAnimationFrame(() => {
     player.value?.play().catch(() => {})
   })
+}
+
+function onVideoError() { videoFailed.value = true }
+
+function switchVideo(i) {
+  videoIdx.value = i
+  videoFailed.value = false
+  videoKey.value++
+  requestAnimationFrame(() => player.value?.play().catch(() => {}))
+}
+
+function retryVideo() {
+  videoFailed.value = false
+  videoKey.value++
+  requestAnimationFrame(() => player.value?.play().catch(() => {}))
 }
 </script>
 
@@ -68,10 +87,17 @@ function onEnded() {
         <b>品牌宣传</b>
         <span class="muted">{{ videos[videoIdx].title }} · 自动轮播 {{ videoIdx + 1 }}/{{ videos.length }}</span>
       </div>
-      <video ref="player" class="promo" :src="videos[videoIdx].src" :poster="videos[videoIdx].poster"
-             muted playsinline preload="metadata" @click="play" @ended="onEnded"></video>
+      <video v-show="!videoFailed" :key="videoIdx + '-' + videoKey" ref="player" class="promo"
+             :poster="videos[videoIdx].poster" muted playsinline webkit-playsinline
+             preload="metadata" @click="play" @ended="onEnded" @error="onVideoError">
+        <source :src="videos[videoIdx].src" type="video/mp4" />
+      </video>
+      <div v-if="videoFailed" class="video-fallback" :style="{ backgroundImage: `url(${videos[videoIdx].poster})` }">
+        <span>视频暂时无法播放</span>
+        <button @click="retryVideo">点此重试</button>
+      </div>
       <div class="v-tabs">
-        <span v-for="(v, i) in videos" :key="v.title" :class="{ on: videoIdx === i }" @click="videoIdx = i; requestAnimationFrame(() => player?.play().catch(() => {}))">{{ v.title }}</span>
+        <span v-for="(v, i) in videos" :key="v.title" :class="{ on: videoIdx === i }" @click="switchVideo(i)">{{ v.title }}</span>
       </div>
     </div>
 
@@ -98,4 +124,6 @@ function onEnded() {
 .v-tabs span { font-size: 13px; color: #6b7280; padding: 3px 10px; border-radius: 999px; background: #f3f4f6; }
 .v-tabs span.on { color: #2563eb; background: #eff6ff; font-weight: 600; }
 .promo { width: 100%; aspect-ratio: 16/9; border-radius: 10px; object-fit: cover; display: block; background: #0f172a; }
+.video-fallback { width: 100%; aspect-ratio: 16/9; border-radius: 10px; background-size: cover; background-position: center; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #fff; font-size: 13px; background-color: #0f172a; }
+.video-fallback button { background: rgba(255,255,255,.92); color: #1d4ed8; border: none; border-radius: 16px; padding: 6px 16px; font-size: 13px; }
 </style>
