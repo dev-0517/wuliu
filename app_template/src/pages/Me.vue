@@ -208,7 +208,7 @@ function toastMsg(msg) {
       <span class="arrow">扫码加我聊天 ›</span>
     </div>
 
-    <div class="card row" @click="router.push('/')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
+    <div class="card row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
 
