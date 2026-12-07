@@ -11,7 +11,7 @@ from pathlib import Path
 import qrcode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from config import BASE_DIR
@@ -184,14 +184,18 @@ def handle_friend_request(request_id: int, body: HandleFriendIn,
 
 @router.post("/friend/delete/{peer_id}")
 def delete_friend(peer_id: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """删除好友（双方关系同时解除，历史聊天记录保留）。"""
+    """删除好友：双方关系解除，并清空两人之间的聊天记录，重新添加后从零开始。"""
     _set_friend(db, user.id, peer_id, "deleted")
+    db.execute(delete(Message).where(or_(
+        and_(Message.sender_id == user.id, Message.receiver_id == peer_id),
+        and_(Message.sender_id == peer_id, Message.receiver_id == user.id),
+    )))
     for r in db.scalars(select(FriendRequest).where(
             or_(and_(FriendRequest.applicant_id == user.id, FriendRequest.target_id == peer_id),
                 and_(FriendRequest.applicant_id == peer_id, FriendRequest.target_id == user.id)))).all():
         db.delete(r)
     db.commit()
-    return {"ok": True, "message": "已删除好友"}
+    return {"ok": True, "message": "已删除好友，聊天记录已清空"}
 
 
 @router.get("/qrcode")

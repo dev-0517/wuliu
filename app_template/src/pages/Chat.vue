@@ -118,7 +118,7 @@ async function handleRequest(r, accept) {
 }
 
 async function deleteFriend() {
-  if (!confirm('确认删除该好友？删除后需要重新申请才能聊天，聊天记录会保留。')) return
+  if (!confirm('确认删除该好友？两人之间的聊天记录会全部清空，重新添加后从头开始。')) return
   try {
     const r = await api.post(`/mobile/chat/friend/delete/${card.value.id}`, {})
     toastMsg(r.message)
