@@ -23,6 +23,15 @@ CITY_COORDS = {
     "杭州": (120.15, 30.28),
     "上海": (121.47, 31.23),
     "南京": (118.78, 32.06),
+    "北京": (116.40, 39.90),
+    "广州": (113.26, 23.13),
+    "深圳": (114.06, 22.54),
+    "成都": (104.07, 30.67),
+    "武汉": (114.31, 30.60),
+    "西安": (108.94, 34.34),
+    "重庆": (106.55, 29.56),
+    "苏州": (120.62, 31.30),
+    "宁波": (121.55, 29.87),
 }
 STATUS_LABEL = {
     "pending": "待揽收",
@@ -217,12 +226,20 @@ def my_order_map(oid: int, user: User = Depends(current_user), db: Session = Dep
     order = _own_order(db, oid, user)
 
     def point(branch, fallback: str):
-        if branch:
-            lon, lat = branch_coord(branch)
-            return {"name": branch.name, "city": branch.city,
-                    "address": branch.address or fallback, "lng": lon, "lat": lat}
-        city = next((c for c in CITY_COORDS if c in (fallback or "")), "杭州")
+        # 优先按订单/网点地址文本识别城市，避免历史数据里 branch.city 与地址不一致
+        text = (fallback or "") + (branch.address if branch else "")
+        city = next((c for c in CITY_COORDS if c in text), None)
+        if not city and branch:
+            city = branch.city
+        if city not in CITY_COORDS:
+            city = "杭州"
         lon, lat = CITY_COORDS[city]
+        if branch:
+            rnd = random.Random(branch.id * 97 + 13)
+            lon = round(lon + rnd.uniform(-0.08, 0.08), 4)
+            lat = round(lat + rnd.uniform(-0.06, 0.06), 4)
+            return {"name": branch.name, "city": city,
+                    "address": branch.address or fallback, "lng": lon, "lat": lat}
         return {"name": city + "分拨中心", "city": city,
                 "address": fallback, "lng": lon, "lat": lat}
 
