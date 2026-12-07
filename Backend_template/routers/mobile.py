@@ -12,7 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
-from models import Branch, Order, Payment, Product, Track, User
+from models import Branch, Driver, Order, Payment, Product, Track, User, Vehicle
 from routers.orders import next_order_no
 from schemas import OrderDetail, TrackOut
 from security import current_user
@@ -209,6 +209,56 @@ def my_order_detail(oid: int, user: User = Depends(current_user), db: Session = 
 def my_order_tracks(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     order = _own_order(db, oid, user)
     return order.tracks
+
+
+@router.get("/my-orders/{oid}/map")
+def my_order_map(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """我的快递地图数据：起终点坐标、运输进度、司机与轨迹（仅本人可见）。"""
+    order = _own_order(db, oid, user)
+
+    def point(branch, fallback: str):
+        if branch:
+            lon, lat = branch_coord(branch)
+            return {"name": branch.name, "city": branch.city,
+                    "address": branch.address or fallback, "lng": lon, "lat": lat}
+        city = next((c for c in CITY_COORDS if c in (fallback or "")), "杭州")
+        lon, lat = CITY_COORDS[city]
+        return {"name": city + "分拨中心", "city": city,
+                "address": fallback, "lng": lon, "lat": lat}
+
+    origin = point(db.get(Branch, order.origin_branch_id) if order.origin_branch_id else None,
+                   order.sender_address)
+    dest = point(db.get(Branch, order.dest_branch_id) if order.dest_branch_id else None,
+                 order.receiver_address)
+
+    progress = {"pending": 0, "picked": 0.1, "transit": 0.58,
+                "delivered": 1, "exception": 0.58, "cancelled": 0}.get(order.status, 0)
+
+    driver = None
+    if order.driver_id:
+        d = db.get(Driver, order.driver_id)
+        if d:
+            driver = {"name": d.name, "phone": d.phone}
+    vehicle = None
+    if order.vehicle_id:
+        v = db.get(Vehicle, order.vehicle_id)
+        if v:
+            vehicle = {"plate": v.plate, "model": v.model}
+
+    return {
+        "order_no": order.order_no,
+        "status": order.status,
+        "status_label": STATUS_LABEL.get(order.status, order.status),
+        "goods": order.goods,
+        "origin": origin, "dest": dest,
+        "progress": progress,
+        "driver": driver, "vehicle": vehicle,
+        "tracks": [{"status": t.status, "location": t.location, "note": t.note,
+                    "created_at": t.created_at.strftime("%m-%d %H:%M")}
+                   for t in order.tracks],
+        "demo_coords": True,
+        "tip": "网点坐标为演示数据，车辆位置按运输进度估算；道路拥堵来自高德实时交通",
+    }
 
 
 @router.delete("/my-orders/{oid}")

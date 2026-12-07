@@ -92,6 +92,7 @@ async function cancelOrder() {
           <div>寄件：{{ order.sender_address }}</div>
           <div>收件：{{ order.receiver_address }}</div>
         </div>
+        <button v-if="['picked', 'transit'].includes(order.status)" class="map-btn" @click="router.push(`/order/${order.id}/map`)">🗺️ 查看实时路况</button>
         <button v-if="order.status === 'pending'" class="cancel-btn" @click="cancelOrder">取消订单</button>
         <button v-if="order.status === 'pending' || order.status === 'cancelled'" class="delete-btn" @click="deleteOrder">删除订单</button>
         <div v-if="cancelMsg" class="muted" style="margin-top:8px">{{ cancelMsg }}</div>
@@ -150,8 +151,12 @@ async function cancelOrder() {
   width: 10px; height: 10px; border-radius: 50%; background: #2563eb;
 }
 .tl-note { font-size: 13px; margin-bottom: 2px; }
+.map-btn {
+  width: 100%; height: 42px; margin-top: 12px; border-radius: 21px;
+  background: #2563eb; color: #fff; font-size: 14px; font-weight: 600;
+}
 .cancel-btn {
-  width: 100%; height: 40px; margin-top: 12px; border-radius: 20px;
+  width: 100%; height: 40px; margin-top: 8px; border-radius: 20px;
   background: #fef2f2; color: #dc2626; font-size: 14px;
 }
 .delete-btn {

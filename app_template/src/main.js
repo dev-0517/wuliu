@@ -10,6 +10,7 @@ import Mall from './pages/Mall.vue'
 import Me from './pages/Me.vue'
 import MyOrders from './pages/MyOrders.vue'
 import OrderDetail from './pages/OrderDetail.vue'
+import OrderMap from './pages/OrderMap.vue'
 import './style.css'
 
 const router = createRouter({
@@ -18,6 +19,7 @@ const router = createRouter({
     { path: '/login', component: Login },
     { path: '/', component: Home },
     { path: '/order/:id', component: OrderDetail },
+    { path: '/order/:id/map', component: OrderMap },
     { path: '/my-orders', component: MyOrders },
     { path: '/branches', component: Branches },
     { path: '/mall', component: Mall },
