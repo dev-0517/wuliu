@@ -200,7 +200,7 @@ async function mockScan() {
   position: relative;
   flex: 1 1 50%;
   min-height: 540px;
-  background: #16264a url('/login.jpg') center / cover no-repeat;
+  background: #16264a url('/app/login.jpg') center / cover no-repeat;
   display: flex; align-items: flex-end;
   padding: 40px;
 }
