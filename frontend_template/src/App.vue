@@ -14,8 +14,7 @@ const themes = {
   payments: ['#c2800b', '#fbf0d9', '#fffcf5'],
   vehicles: ['#0d9488', '#d9f1ed', '#f5fbfa'],
   drivers: ['#7c3aed', '#ece7fd', '#faf8ff'],
-  branches: ['#059669', '#d8f2e5', '#f5fbf8'],
-  ai: ['#4f46e5', '#e9e8fd', '#f8f8ff']
+  branches: ['#059669', '#d8f2e5', '#f5fbf8']
 }
 const theme = computed(() => {
   const key = String(route.name || '').replace(/-(new|detail)$/, '')
@@ -36,8 +35,7 @@ const menus = [
   { name: 'payments', label: '支付审核', path: '/payments' },
   { name: 'vehicles', label: '车辆管理', path: '/vehicles' },
   { name: 'drivers', label: '司机管理', path: '/drivers' },
-  { name: 'branches', label: '网点管理', path: '/branches' },
-  { name: 'ai', label: 'AI 助手', path: '/ai' }
+  { name: 'branches', label: '网点管理', path: '/branches' }
 ]
 
 function logout() {
