@@ -9,7 +9,9 @@
 import base64
 import json
 import os
+import time
 from urllib.parse import urlencode
+from urllib.request import urlopen
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -97,3 +99,32 @@ def build_pay_url(order_no: str, amount: float, subject: str, timestamp: str, wa
     }
     params["sign"] = sign(params)
     return GATEWAY + "?" + urlencode(params)
+
+
+def precreate_qr(order_no: str, amount: float, subject: str) -> str:
+    """当面付预下单，返回支付宝二维码串（qr.alipay.com/...）。
+
+    不依赖沙箱收银台的二维码图片服务（该服务常报「二维码太忙」）。
+    """
+    params = {
+        "app_id": ALI_APP_ID,
+        "method": "alipay.trade.precreate",
+        "format": "JSON",
+        "charset": "utf-8",
+        "sign_type": "RSA2",
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "version": "1.0",
+        "notify_url": NOTIFY_URL,
+        "biz_content": json.dumps({
+            "out_trade_no": order_no,
+            "total_amount": f"{amount:.2f}",
+            "subject": subject[:60],
+        }, ensure_ascii=False),
+    }
+    params["sign"] = sign(params)
+    with urlopen(GATEWAY + "?" + urlencode(params), timeout=30) as resp:
+        data = json.loads(resp.read().decode())
+    result = data.get("alipay_trade_precreate_response", {})
+    if result.get("code") != "10000" or not result.get("qr_code"):
+        raise RuntimeError(f"预下单失败: {result.get('msg')} / {result.get('sub_msg', '')}")
+    return result["qr_code"]

@@ -442,6 +442,31 @@ def alipay_pay(oid: int, request: Request, user: User = Depends(current_user), d
     return {"ok": True, "configured": True, "url": url, "order_no": order.order_no, "wap": wap}
 
 
+@router.get("/alipay/qr/{oid}")
+def alipay_qr(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """当面付二维码：后端预下单 + 本地生成二维码图片，绕开沙箱收银台二维码故障。"""
+    order = _own_order(db, oid, user)
+    amount = _mall_amount(db, order)
+    if amount <= 0:
+        raise HTTPException(400, "该运单无需在线支付")
+    _ensure_not_paid(db, oid)
+    if not ali.configured():
+        raise HTTPException(400, "沙箱未配置")
+    import io
+    import base64 as b64
+    import qrcode
+    try:
+        qr_text = ali.precreate_qr(order.order_no, amount, (order.goods or "商城订单")[:60])
+        img = qrcode.make(qr_text)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        data_url = "data:image/png;base64," + b64.b64encode(buf.getvalue()).decode()
+        return {"ok": True, "qr": data_url, "qr_text": qr_text,
+                "order_no": order.order_no, "amount": amount}
+    except Exception as e:
+        raise HTTPException(502, f"生成支付宝二维码失败: {e}")
+
+
 @router.post("/alipay/notify")
 async def alipay_notify(request: Request, db: Session = Depends(get_db)):
     """支付宝服务器异步回调（免登录）：验签通过后幂等生成支付记录。"""
