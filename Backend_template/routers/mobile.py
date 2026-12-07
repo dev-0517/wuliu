@@ -420,9 +420,9 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
 def alipay_pay(oid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """构造支付宝沙箱收银台跳转 URL。
 
-    统一走 wap.pay（手机网站支付）：沙箱的 page.pay 电脑收银台二维码服务
-    经常报「二维码太忙了」，而 wap.pay 在电脑和手机上都能正常显示，
-    并提供「继续浏览器付款」用沙箱账号支付。未配置沙箱时前端回落收款码。
+    按设备分流：手机走 wap.pay（手机收银台），电脑走 page.pay（扫码页）。
+    沙箱二维码服务偶尔报「二维码太忙」，此时可点收银台上的「继续浏览器付款」
+    用账号支付；服务恢复后电脑端正常显示可扫二维码。未配置时回落收款码。
     """
     order = _own_order(db, oid, user)
     amount = _mall_amount(db, order)
@@ -431,13 +431,15 @@ def alipay_pay(oid: int, request: Request, user: User = Depends(current_user), d
     _ensure_not_paid(db, oid)
     if not ali.configured():
         return {"ok": False, "configured": False}
+    ua = request.headers.get("user-agent", "").lower()
+    wap = any(k in ua for k in ("mobile", "android", "iphone", "ipad", "micromessenger"))
     url = ali.build_pay_url(
         order.order_no, amount,
         subject=(order.goods or "商城订单")[:60],
         timestamp=bj_now().strftime("%Y-%m-%d %H:%M:%S"),
-        wap=True,
+        wap=wap,
     )
-    return {"ok": True, "configured": True, "url": url, "order_no": order.order_no, "wap": True}
+    return {"ok": True, "configured": True, "url": url, "order_no": order.order_no, "wap": wap}
 
 
 @router.post("/alipay/notify")
