@@ -122,26 +122,46 @@ async function mockScan() {
 
 <template>
   <div class="login-page">
-    <div class="logo">🚚</div>
-    <h1>智运到家</h1>
-    <p class="sub">查快递 · 寄快递 · 一键商城购物</p>
+    <div class="login-card">
+      <section class="showcase">
+        <div class="showcase-inner">
+          <span class="tag">智运到家 · 一站式物流服务</span>
+          <h1>有快递，有梦想<br />有奔赴的方向</h1>
+          <p>查快递 · 寄快递 · 一键商城购物<br />让每一程运输都清晰可见</p>
+        </div>
+      </section>
 
-    <div class="card form">
-      <input v-model="phone" placeholder="输入 11 位手机号" maxlength="11" inputmode="numeric" />
-      <div class="code-row">
-        <input v-model="code" placeholder="6 位验证码" maxlength="6" inputmode="numeric" />
-        <button class="sms" :disabled="countdown > 0 || sending" @click="sendSms">
-          {{ countdown > 0 ? countdown + 's' : '获取验证码' }}
-        </button>
-      </div>
-      <p v-if="hint" class="hint">{{ hint }}</p>
-      <button class="primary" @click="login">登录 / 自动注册</button>
-    </div>
+      <section class="form-side">
+        <div class="form-wrap">
+          <h2>登录界面</h2>
+          <p class="intro">手机号快捷登录，未注册自动创建账号</p>
 
-    <div class="divider"><span>其他方式登录</span></div>
-    <div class="oauth">
-      <span class="ico wechat" @click="openQr('wechat')">微信</span>
-      <span class="ico qq" @click="openQr('qq')">QQ</span>
+          <div class="field-block">
+            <label class="field-label" for="phone">手机号</label>
+            <input id="phone" v-model="phone" class="field-input" placeholder="请输入您的手机号" maxlength="11" inputmode="numeric" />
+          </div>
+
+          <div class="field-block">
+            <label class="field-label" for="code">验证码</label>
+            <div class="code-row">
+              <input id="code" v-model="code" class="field-input" placeholder="请输入 6 位验证码" maxlength="6" inputmode="numeric" />
+              <button class="sms" :disabled="countdown > 0 || sending" @click="sendSms">
+                {{ countdown > 0 ? countdown + 's' : '获取验证码' }}
+              </button>
+            </div>
+          </div>
+
+          <p v-if="hint" class="hint">{{ hint }}</p>
+          <button class="primary" @click="login">登录 / 自动注册</button>
+          <p class="signup">没有账号？直接输入手机号即可注册</p>
+
+          <div class="divider"><span>其他方式登录</span></div>
+          <div class="oauth">
+            <span class="ico wechat" @click="openQr('wechat')">微信</span>
+            <span class="ico qq" @click="openQr('qq')">QQ</span>
+          </div>
+        </div>
+      </section>
     </div>
 
     <div v-if="qrModal" class="mask" @click.self="qrModal = false; clearInterval(pollTimer)">
@@ -161,43 +181,81 @@ async function mockScan() {
 <style scoped>
 .login-page {
   min-height: 100vh;
-  background: linear-gradient(160deg, #2563eb 0%, #1e40af 100%);
+  background: linear-gradient(135deg, #e8eefc 0%, #dbe7ff 100%);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+}
+.login-card {
+  width: min(960px, 100%);
+  min-height: 540px;
+  background: #fff;
+  border-radius: 20px;
+  overflow: hidden;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding-top: 12vh;
+  box-shadow: 0 18px 50px rgba(30, 58, 138, .14);
 }
-.logo {
-  width: 72px; height: 72px; border-radius: 20px;
-  background: #fff; font-size: 40px;
-  display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 6px 20px rgba(0,0,0,.25);
+
+/* 左侧宣传图：深蓝蒙版，文字压在图上 */
+.showcase {
+  position: relative;
+  flex: 1 1 50%;
+  min-height: 540px;
+  background: #16264a url('/login.jpg') center / cover no-repeat;
+  display: flex; align-items: flex-end;
+  padding: 40px;
 }
-h1 { color: #fff; font-size: 24px; margin: 14px 0 4px; letter-spacing: 4px; }
-.sub { color: rgba(255,255,255,.8); font-size: 13px; margin-bottom: 26px; }
-.form { width: min(340px, 90vw); display: flex; flex-direction: column; gap: 12px; }
+.showcase::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(160deg, rgba(21, 45, 96, .10) 0%, rgba(15, 30, 66, .72) 60%, rgba(12, 24, 54, .88) 100%);
+}
+.showcase-inner { position: relative; color: #fff; }
+.tag {
+  display: inline-block; padding: 5px 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .35);
+  font-size: 12px; letter-spacing: 1px;
+}
+.showcase h1 { font-size: 32px; line-height: 1.35; margin: 18px 0 12px; font-weight: 600; letter-spacing: 1px; }
+.showcase p { font-size: 13px; line-height: 1.9; color: rgba(255, 255, 255, .82); }
+
+/* 右侧表单 */
+.form-side { flex: 1 1 50%; display: flex; align-items: center; justify-content: center; padding: 40px 56px; }
+.form-wrap { width: 100%; max-width: 340px; }
+.form-wrap h2 { text-align: center; font-size: 24px; letter-spacing: 2px; color: #1f2937; }
+.intro { text-align: center; font-size: 12px; color: #94a3b8; margin: 8px 0 30px; }
+.field-block { margin-bottom: 18px; }
+.field-label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 8px; }
+.field-input {
+  height: 44px; border-radius: 8px; border: 1px solid #dbe2ec;
+  padding: 0 14px; background: #fbfcfe; font-size: 14px;
+}
+.field-input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px #eaf1ff; background: #fff; }
 .code-row { display: flex; gap: 10px; }
-.code-row input { flex: 1; }
+.code-row .field-input { flex: 1; min-width: 0; }
 .sms {
-  width: 110px; border-radius: 10px; background: #eef2ff; color: #2563eb; font-size: 13px;
+  width: 112px; height: 44px; border-radius: 8px;
+  background: #eff6ff; border: 1px solid #dbeafe; color: #2563eb; font-size: 13px; flex-shrink: 0;
 }
-.sms:disabled { opacity: .5; }
-.hint { font-size: 12px; color: #059669; background: #ecfdf5; border-radius: 8px; padding: 6px 10px; }
+.sms:hover { background: #e0edff; }
+.sms:disabled { opacity: .55; }
+.hint { font-size: 12px; color: #059669; background: #ecfdf5; border-radius: 8px; padding: 8px 10px; margin: -4px 0 12px; }
 .primary {
-  height: 44px; border-radius: 22px; background: #2563eb; color: #fff; font-size: 15px;
+  width: 100%; height: 46px; border-radius: 8px;
+  background: #2563eb; color: #fff; font-size: 15px; letter-spacing: 2px;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, .22);
 }
+.primary:hover { background: #1d4ed8; }
 .primary:disabled { opacity: .55; }
+.signup { text-align: center; font-size: 12px; color: #64748b; margin-top: 14px; }
 .divider {
-  width: min(340px, 90vw);
   display: flex; align-items: center; gap: 12px;
-  margin: 24px 0 16px; color: rgba(255,255,255,.7); font-size: 12px;
+  margin: 28px 0 20px; color: #94a3b8; font-size: 12px;
 }
-.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: rgba(255,255,255,.25); }
-.oauth { display: flex; gap: 28px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e5e9f0; }
+.oauth { display: flex; justify-content: center; gap: 32px; }
 .ico {
-  width: 46px; height: 46px; border-radius: 50%;
+  width: 40px; height: 40px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 15px; font-weight: 600;
+  color: #fff; font-size: 13px; font-weight: 600;
 }
 .ico.wechat { background: #07c160; }
 .ico.qq { background: #12b7f5; }
@@ -209,4 +267,14 @@ h1 { color: #fff; font-size: 24px; margin: 14px 0 4px; letter-spacing: 4px; }
 .st { color: #6b7280; font-size: 13px; padding: 20px 0; }
 .st.ok { color: #059669; font-weight: 600; }
 .demo { font-size: 12px; color: #d97706; margin: 10px 0; }
+
+@media (max-width: 760px) {
+  .login-page { padding: 0; align-items: stretch; background: #fff; }
+  .login-card { width: 100%; min-height: 100vh; border-radius: 0; box-shadow: none; flex-direction: column; }
+  .showcase { flex: none; min-height: 200px; padding: 24px; }
+  .showcase h1 { font-size: 22px; margin: 12px 0 8px; }
+  .showcase p { font-size: 12px; }
+  .form-side { flex: 1; align-items: flex-start; padding: 26px 22px 40px; }
+  .form-wrap { max-width: 100%; }
+}
 </style>
