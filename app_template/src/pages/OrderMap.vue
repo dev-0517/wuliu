@@ -7,16 +7,11 @@ const route = useRoute()
 const router = useRouter()
 const data = ref(null)
 const error = ref('')
-const mapFailed = ref(false)
+const mapState = ref('loading') // loading | ready | failed
 let map = null
 let driving = null
 
-// 高德开放平台申请的 Web端(JS API) key，替换后即可显示内嵌地图与实时路况。
-// 个人使用请在控制台配置 Referer 白名单（120.55.102.191），商用请走后端代理。
-const AMAP_KEY = '请到高德开放平台申请 Web端(JS API) key 并替换此占位符'
-const hasKey = computed(() => AMAP_KEY && !AMAP_KEY.includes('请到') && !AMAP_KEY.includes('placeholder'))
-
-// 无需 key 的高德网页版路线（含实时路况），作为未配置 key 时的兜底
+// 高德凭证由后端 /map/config 从环境变量下发，前端不写死任何 Key
 const amapLink = computed(() => {
   if (!data.value) return '#'
   const { origin, dest } = data.value
@@ -27,64 +22,67 @@ const amapLink = computed(() => {
 
 onMounted(async () => {
   try {
-    data.value = await api.get(`/mobile/my-orders/${route.params.id}/map`)
+    const [mapData, cfg] = await Promise.all([
+      api.get(`/mobile/my-orders/${route.params.id}/map`),
+      api.get('/map/config'),
+    ])
+    data.value = mapData
+    await nextTick()
+    if (!cfg.key) { mapState.value = 'failed'; return }
+    await loadAmap(cfg.key, cfg.security_jscode)
+    try { initMap() } catch (e) { mapState.value = 'failed' }
   } catch (e) {
     error.value = e.message
-    return
+    mapState.value = 'failed'
   }
-  await nextTick()
-  if (hasKey.value) loadAmap()
 })
 
-function loadAmap() {
-  if (window.AMap) { initMap(); return }
-  const s = document.createElement('script')
-  s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(AMAP_KEY)}&plugin=AMap.Traffic,AMap.Driving`
-  s.onerror = () => { mapFailed.value = true }
-  s.onload = () => initMap()
-  document.head.appendChild(s)
+function loadAmap(key, jscode) {
+  if (window.AMap) return Promise.resolve()
+  window._AMapSecurityConfig = { securityJsCode: jscode }
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Traffic,AMap.Driving`
+    s.onload = () => (window.AMap ? resolve() : reject(new Error('高德地图加载失败')))
+    s.onerror = () => reject(new Error('高德地图加载失败，请检查网络'))
+    document.head.appendChild(s)
+  })
 }
 
 function pinIcon(color, glyph) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="34" height="44" viewBox="0 0 34 44"><path d="M17 2C8.7 2 2 8.7 2 17c0 10.5 15 25 15 25s15-14.5 15-25C32 8.7 25.3 2 17 2z" fill="${color}" stroke="#ffffff" stroke-width="2"/><circle cx="17" cy="17" r="9" fill="#ffffff"/><text x="17" y="22" font-size="12" text-anchor="middle" fill="${color}" font-family="sans-serif">${glyph}</text></svg>`
   const image = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
   const A = window.AMap
-  return new A.Icon({ size: new A.Size(34, 44), image, imageSize: new A.Size(34, 44), anchor: new A.Point(17, 44) })
+  return new A.Icon({ size: new A.Size(34, 44), image, imageSize: new A.Size(34, 44), anchor: new A.Pixel(17, 44) })
 }
 
 function initMap() {
-  try {
-    const A = window.AMap
-    const { origin, dest, progress } = data.value
-    const el = document.getElementById('amap-container')
-    if (!el) return
-    map = new A.Map('amap-container', {
-      center: [(origin.lng + dest.lng) / 2, (origin.lat + dest.lat) / 2],
-      zoom: 10, resizeEnable: true, viewMode: '2D',
-    })
-    // 实时交通路况图层
-    map.add(new A.Traffic({ zIndex: 5 }))
+  const A = window.AMap
+  const { origin, dest, progress } = data.value
+  map = new A.Map('amap-container', {
+    center: [(origin.lng + dest.lng) / 2, (origin.lat + dest.lat) / 2],
+    zoom: 10, resizeEnable: true, viewMode: '2D',
+  })
+  // 实时路况由驾车路线的 showTraffic 呈现（高德 2.0 无需单独 Traffic 图层）
 
-    const start = new A.Marker({ position: [origin.lng, origin.lat], icon: pinIcon('#16a34a', '起'), title: origin.name })
-    const end = new A.Marker({ position: [dest.lng, dest.lat], icon: pinIcon('#dc2626', '终'), title: dest.name })
-    map.add([start, end])
+  const start = new A.Marker({ position: [origin.lng, origin.lat], icon: pinIcon('#16a34a', '起'), title: origin.name })
+  const end = new A.Marker({ position: [dest.lng, dest.lat], icon: pinIcon('#dc2626', '终'), title: dest.name })
+  map.add([start, end])
 
-    driving = new A.Driving({
-      map, policy: A.DrivingPolicy.LEAST_TIME, showTraffic: true, hideMarkers: true,
-    })
-    driving.search(new A.LngLat(origin.lng, origin.lat), new A.LngLat(dest.lng, dest.lat), (status, result) => {
-      if (status !== 'complete') return
-      const path = result.routes?.[0]?.steps?.flatMap(s => s.path || []) || []
-      if (!path.length) return
-      const idx = Math.min(path.length - 1, Math.max(0, Math.floor(path.length * progress)))
-      const p = path[idx]
-      const car = new A.Marker({ position: [p.lng, p.lat], icon: pinIcon('#2563eb', '车'), title: '车辆估算位置' })
-      map.add(car)
-      map.setFitView([start, end, car], false, [40, 40, 40, 40])
-    })
-  } catch (e) {
-    mapFailed.value = true
-  }
+  driving = new A.Driving({
+    map, policy: A.DrivingPolicy.LEAST_TIME, showTraffic: true, hideMarkers: true,
+  })
+  driving.search(new A.LngLat(origin.lng, origin.lat), new A.LngLat(dest.lng, dest.lat), (status, result) => {
+    if (status !== 'complete') return
+    const path = result.routes?.[0]?.steps?.flatMap(s => s.path || []) || []
+    if (!path.length) return
+    const idx = Math.min(path.length - 1, Math.max(0, Math.floor(path.length * progress)))
+    const p = path[idx]
+    const car = new A.Marker({ position: [p.lng, p.lat], icon: pinIcon('#2563eb', '车'), title: '车辆估算位置' })
+    map.add(car)
+    map.setFitView([start, end, car], false, [40, 40, 40, 40])
+  })
+  mapState.value = 'ready'
 }
 
 onBeforeUnmount(() => {
@@ -106,20 +104,23 @@ onBeforeUnmount(() => {
           <b>🗺️ 运输路线 · 实时路况</b>
           <span class="status">{{ data.status_label }}</span>
         </div>
-        <div v-show="hasKey && !mapFailed" id="amap-container" class="map-box"></div>
-
-        <div v-if="!hasKey || mapFailed" class="map-fallback">
+        <div v-show="mapState === 'ready'" id="amap-container" class="map-box"></div>
+        <div v-if="mapState === 'loading'" class="map-loading">地图加载中…</div>
+        <div v-if="mapState === 'failed'" class="map-fallback">
           <div class="fb-ico">🗺️</div>
-          <b>查看沿途实时路况</b>
-          <p>使用高德地图打开运输路线，可查看道路拥堵、红绿灯与预计通行时间。</p>
+          <b>地图暂时无法加载</b>
+          <p>可打开高德地图查看这条路线的实时路况。</p>
           <a :href="amapLink" target="_blank" rel="noopener">打开高德地图看路况 →</a>
         </div>
 
-        <div v-if="hasKey && !mapFailed" class="legend">
+        <div v-if="mapState === 'ready'" class="legend">
           <span><i class="dot green"></i>畅通</span>
           <span><i class="dot orange"></i>缓行</span>
           <span><i class="dot red"></i>拥堵</span>
           <span class="legend-tip">路况来自高德实时交通</span>
+        </div>
+        <div v-if="mapState === 'ready'" class="map-external">
+          <a :href="amapLink" target="_blank" rel="noopener">在高德地图中打开大图 ↗</a>
         </div>
       </div>
 
@@ -155,17 +156,20 @@ onBeforeUnmount(() => {
 .map-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; }
 .map-head .status { font-size: 12px; color: #2563eb; background: #eff6ff; border-radius: 10px; padding: 2px 8px; }
 .map-box { width: 100%; height: 52vh; min-height: 340px; background: #e8edf5; }
+.map-loading { height: 300px; display: flex; align-items: center; justify-content: center; color: #9ca3af; font-size: 13px; }
 .map-fallback { padding: 34px 22px; text-align: center; background: #f8fafc; border-top: 1px solid #eef2f7; }
 .fb-ico { font-size: 34px; margin-bottom: 8px; }
 .map-fallback b { font-size: 15px; color: #1f2937; }
-.map-fallback p { font-size: 12px; color: #6b7280; line-height: 1.7; margin: 8px 0 14px; }
+.map-fallback p { font-size: 12px; color: #6b7280; margin: 8px 0 14px; }
 .map-fallback a { display: inline-block; background: #2563eb; color: #fff; font-size: 13px; border-radius: 20px; padding: 9px 18px; text-decoration: none; }
-.legend { display: flex; align-items: center; gap: 14px; padding: 10px 14px; font-size: 11px; color: #6b7280; }
+.legend { display: flex; align-items: center; gap: 14px; padding: 10px 14px 4px; font-size: 11px; color: #6b7280; }
 .legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
 .dot.green { background: #16a34a; }
 .dot.orange { background: #f59e0b; }
 .dot.red { background: #dc2626; }
 .legend-tip { margin-left: auto; }
+.map-external { text-align: right; padding: 0 14px 12px; }
+.map-external a { font-size: 12px; color: #2563eb; text-decoration: none; }
 .route { margin: 8px 0 14px; }
 .route-line { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 3px 0; }
 .progress-label { font-size: 12px; color: #6b7280; margin-bottom: 6px; }
