@@ -30,11 +30,6 @@ watch(messages, () => {
 }, { deep: true })
 onMounted(scrollBottom)
 
-function clearHistory() {
-  messages.value = []
-  localStorage.removeItem(MEM_KEY)
-}
-
 const suggestions = [
   '我的快递到哪了？',
   '我有哪些待支付订单？',
@@ -129,18 +124,14 @@ async function ask(q) {
     <header class="hero">
       <div class="hero-ico">✦</div>
       <div class="hero-text">
-        <h1>AI 智能助手</h1>
+        <h1>智运小助手</h1>
         <p>平台实时数据 + 我的快递，一句话就能问</p>
-        <div class="memory-bar">
-          <span>记忆已开启 · 已保存 {{ messages.length }} 条对话</span>
-          <button v-if="messages.length" @click="clearHistory">清空</button>
-        </div>
       </div>
     </header>
 
     <div ref="listEl" class="chat-list">
       <div v-if="!messages.length" class="welcome">
-        <div class="hello">你好，我是物流 AI 助手 👋</div>
+        <div class="hello">你好，我是智运小助手 👋</div>
         <div class="sub">可问平台实时概况，也可问你自己的快递和支付记录</div>
         <div class="scope-note">平台数据为汇总和近期记录；个人数据仅显示当前登录账号的订单</div>
         <div class="chips">
@@ -188,14 +179,6 @@ async function ask(q) {
   box-shadow: 0 6px 16px rgba(79, 70, 229, .18);
 }
 .hero-text { flex: 1; min-width: 0; }
-.memory-bar {
-  display: flex; justify-content: space-between; align-items: center;
-  margin-top: 7px; font-size: 11px; opacity: .92;
-}
-.memory-bar button {
-  background: rgba(255, 255, 255, .2); color: #fff;
-  border-radius: 10px; padding: 2px 9px; font-size: 11px;
-}
 .hero-ico {
   width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
   background: rgba(255, 255, 255, .18);
