@@ -8,6 +8,7 @@ from models import Payment, Product, User  # noqa: F401 确保所有表已注册
 # 表名 -> {列名: DDL 类型片段}
 NEW_COLUMNS = {
     "users": {
+        "active": "INT DEFAULT 1",
         "display_name": "VARCHAR(50)",
         "avatar": "TEXT",
         "bound_phone": "VARCHAR(20)",

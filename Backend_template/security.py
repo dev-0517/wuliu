@@ -46,6 +46,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     user = db.get(User, int(payload.get("sub", 0)))
     if not user:
         raise HTTPException(401, "用户不存在")
+    if getattr(user, "active", 1) == 0:
+        raise HTTPException(403, "该账号已被停用")
     return user
 
 

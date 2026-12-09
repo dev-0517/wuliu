@@ -4,13 +4,13 @@ import time
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import get_db
 from models import User
 from schemas import LoginIn, PhoneLoginIn, PhoneSendIn, QrCreateOut, QrPollOut, RegisterIn, TokenOut, UserOut
-from security import create_token, current_user, hash_password, verify_password
+from security import create_token, current_user, hash_password, require_admin, verify_password
 from sms import send_sms, sms_configured
 
 router = APIRouter(prefix="/auth", tags=["认证"])
@@ -41,6 +41,8 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == payload.username))
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(401, "用户名或密码错误")
+    if getattr(user, "active", 1) == 0:
+        raise HTTPException(403, "该账号已被停用，请联系管理员")
     return _token_out(user)
 
 
@@ -135,3 +137,106 @@ def qr_confirm(uuid: str, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(current_user)):
     return UserOut.model_validate(user)
+
+
+# ---------- 后台用户管理 ----------
+def _user_out(u: User) -> dict:
+    return {
+        "id": u.id, "username": u.username, "role": u.role,
+        "active": 1 if getattr(u, "active", 1) != 0 else 0,
+        "display_name": getattr(u, "display_name", "") or "",
+        "bound_phone": getattr(u, "bound_phone", "") or "",
+        "bound_wechat": getattr(u, "bound_wechat", "") or "",
+        "bound_qq": getattr(u, "bound_qq", "") or "",
+        "created_at": u.created_at.strftime("%Y-%m-%d %H:%M") if u.created_at else "",
+    }
+
+
+@router.get("/admin/users")
+def admin_users(_: User = Depends(current_user), db: Session = Depends(get_db)):
+    """所有登录用户可读（后台展示 + APP 资料用不到）。"""
+    rows = db.scalars(select(User).order_by(User.id)).all()
+    return [_user_out(u) for u in rows]
+
+
+@router.post("/admin/users")
+def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    username = str(payload.get("username", "")).strip()
+    password = str(payload.get("password", ""))
+    role = payload.get("role", "operator")
+    if not username or not password:
+        raise HTTPException(400, "账号和密码必填")
+    if role not in ("admin", "operator"):
+        raise HTTPException(400, "角色只能是 admin 或 operator")
+    if db.scalar(select(User).where(User.username == username)):
+        raise HTTPException(409, "该账号已存在")
+    u = User(username=username, password_hash=hash_password(password), role=role,
+             active=int(payload.get("active", 1)),
+             display_name=str(payload.get("display_name", "") or ""))
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return _user_out(u)
+
+
+@router.put("/admin/users/{uid}")
+def admin_user_update(uid: int, payload: dict, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "用户不存在")
+    if "role" in payload:
+        role = payload["role"]
+        if role not in ("admin", "operator"):
+            raise HTTPException(400, "角色只能是 admin 或 operator")
+        if u.id == admin.id and role != admin.role:
+            raise HTTPException(400, "不能修改自己的角色")
+        if u.role == "admin" and role != "admin":
+            n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
+            if n <= 1:
+                raise HTTPException(400, "不能降级最后一个启用的管理员")
+        u.role = role
+    if "active" in payload:
+        active = int(payload["active"])
+        if u.id == admin.id and active == 0:
+            raise HTTPException(400, "不能停用当前登录的账号")
+        if u.role == "admin" and active == 0:
+            n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
+            if n <= 1:
+                raise HTTPException(400, "不能停用最后一个启用的管理员")
+        u.active = 0 if active == 0 else 1
+    for f in ("display_name", "bound_phone", "bound_wechat", "bound_qq"):
+        if f in payload:
+            setattr(u, f, str(payload[f] or ""))
+    db.commit()
+    db.refresh(u)
+    return _user_out(u)
+
+
+@router.post("/admin/users/{uid}/reset-password")
+def admin_user_reset(uid: int, payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "用户不存在")
+    password = str(payload.get("password", ""))
+    if not password:
+        raise HTTPException(400, "新密码必填")
+    u.password_hash = hash_password(password)
+    db.commit()
+    return {"ok": True, "message": f"已重置 {u.username} 的密码"}
+
+
+@router.delete("/admin/users/{uid}")
+def admin_user_delete(uid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "用户不存在")
+    if u.id == admin.id:
+        raise HTTPException(400, "不能删除当前登录的账号")
+    if u.role == "admin":
+        n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
+        if n <= 1:
+            raise HTTPException(400, "不能删除最后一个启用的管理员")
+    # 不强删，改为停用，保留历史订单/聊天数据关联
+    u.active = 0
+    db.commit()
+    return {"ok": True, "message": f"已停用账号 {u.username}"}

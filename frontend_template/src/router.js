@@ -14,7 +14,8 @@ const routes = [
   { path: '/branches/:id', name: 'branch-detail', component: () => import('./views/BranchDetailView.vue'), meta: { title: '网点详情' } },
   { path: '/payments', name: 'payments', component: () => import('./views/PaymentsView.vue'), meta: { title: '支付审核' } },
   { path: '/products', name: 'products', component: () => import('./views/ProductsView.vue'), meta: { title: '商品管理' } },
-  { path: '/location', name: 'location', component: () => import('./views/LocationView.vue'), meta: { title: '定位系统' } }
+  { path: '/location', name: 'location', component: () => import('./views/LocationView.vue'), meta: { title: '定位系统' } },
+  { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { title: '用户管理' } }
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })
