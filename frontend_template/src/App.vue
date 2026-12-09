@@ -15,7 +15,8 @@ const themes = {
   vehicles: ['#0d9488', '#d9f1ed', '#f5fbfa'],
   drivers: ['#7c3aed', '#ece7fd', '#faf8ff'],
   branches: ['#059669', '#d8f2e5', '#f5fbf8'],
-  products: ['#c2800b', '#fbf0d9', '#fffcf5']
+  products: ['#c2800b', '#fbf0d9', '#fffcf5'],
+  location: ['#0284c7', '#d9effb', '#f5fbff']
 }
 const theme = computed(() => {
   const key = String(route.name || '').replace(/-(new|detail)$/, '')
@@ -37,7 +38,8 @@ const menus = [
   { name: 'vehicles', label: '车辆管理', path: '/vehicles' },
   { name: 'drivers', label: '司机管理', path: '/drivers' },
   { name: 'branches', label: '网点管理', path: '/branches' },
-  { name: 'products', label: '商品管理', path: '/products' }
+  { name: 'products', label: '商品管理', path: '/products' },
+  { name: 'location', label: '定位系统', path: '/location' }
 ]
 
 function logout() {

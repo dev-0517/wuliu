@@ -211,6 +211,7 @@ function toastMsg(msg) {
     <div class="card row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
+    <div class="card row" @click="router.push('/location')"><span>📍</span><b>定位系统</b><span class="arrow">地址坐标 / 地图选点 / 定位 / 转换 ›</span></div>
 
     <div class="sec-head"><b>📷 个人相册</b><span class="muted" @click="pickAlbum" style="cursor:pointer">{{ uploading ? '上传中…' : '＋ 上传照片/视频' }}</span></div>
     <div class="card">

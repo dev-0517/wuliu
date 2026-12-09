@@ -6,6 +6,7 @@ import Branches from './pages/Branches.vue'
 import Chat from './pages/Chat.vue'
 import Home from './pages/Home.vue'
 import Login from './pages/Login.vue'
+import Location from './pages/Location.vue'
 import Mall from './pages/Mall.vue'
 import Me from './pages/Me.vue'
 import MyOrders from './pages/MyOrders.vue'
@@ -26,6 +27,7 @@ const router = createRouter({
     { path: '/chat', component: Chat },
     { path: '/chat/:peerId', component: Chat },
     { path: '/ai', component: AiAssistant },
+    { path: '/location', component: Location },
     { path: '/me', component: Me },
   ],
 })
