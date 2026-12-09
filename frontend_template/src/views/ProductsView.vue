@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref, computed } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import api from '../api'
 
 const items = ref([])
@@ -11,12 +11,6 @@ const form = reactive({
 })
 const editing = ref(null)
 const bigImg = ref('')   // 放大预览的图片 URL
-
-// 操作员只读；仅管理员可新增/编辑/下架
-const user = computed(() => {
-  try { return JSON.parse(localStorage.getItem('user') || 'null') } catch { return null }
-})
-const isAdmin = computed(() => user.value?.role === 'admin')
 
 async function load() {
   try { items.value = await api.get('/mobile/admin/products'); error.value = '' }
@@ -77,6 +71,7 @@ async function save() {
 }
 
 async function toggle(p) {
+  if (!window.confirm(`确定下架「${p.name}」吗？下架后用户端商城会立即看不到该商品。`)) return
   try {
     await api.delete(`/mobile/admin/products/${p.id}`)
     await load()
@@ -90,14 +85,11 @@ onMounted(load)
   <div>
     <div class="page-head">
       <h3>商品管理</h3>
-      <span class="muted" style="font-size: 13px">这里上架的商品会立即出现在用户端商城；下方列表实时显示所有商品</span>
+      <span class="muted" style="font-size: 13px">操作员与管理员均可上架/下架；下架后用户端商城立即同步下架</span>
     </div>
 
-    <!-- 操作员只读提示 -->
-    <div v-if="!isAdmin" class="notice">当前为操作员账号：可查看全部商品；新增 / 编辑 / 下架需管理员账号登录。</div>
-
-    <!-- 新增/编辑表单：仅管理员可见 -->
-    <div v-if="isAdmin" class="panel">
+    <!-- 新增/编辑表单：操作员与管理员均可操作 -->
+    <div class="panel">
       <div class="page-head">
         <h3>{{ editing ? '编辑商品' : '新增商品' }}</h3>
         <button v-if="editing" class="link" @click="reset">取消编辑</button>
@@ -186,13 +178,13 @@ onMounted(load)
             {{ p.active === 0 ? '已下架' : '已上架' }}
           </span>
         </div>
-        <div class="acts" v-if="isAdmin">
+        <div class="acts">
           <button class="link" @click="edit(p)">编辑</button>
           <button v-if="p.active !== 0" class="link danger" @click="toggle(p)">下架</button>
         </div>
       </div>
     </div>
-    <div v-if="!items.length" class="empty">{{ error ? '加载失败：' + error : '暂无商品，管理员可在上方添加一个' }}</div>
+    <div v-if="!items.length" class="empty">{{ error ? '加载失败：' + error : '暂无商品，可在上方添加一个' }}</div>
 
     <!-- 图片放大预览弹窗 -->
     <div v-if="bigImg" class="mask" @click="bigImg = ''">
@@ -235,7 +227,6 @@ onMounted(load)
 .thumb { width: 46px; height: 46px; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
 .acts { display: flex; gap: 12px; margin-top: 10px; }
 .danger { color: #dc2626 !important; }
-.notice { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 6px; padding: 10px 14px; font-size: 13px; margin-bottom: 12px; }
 .list-head { font-size: 13px; font-weight: 600; color: #374151; margin: 16px 0 8px; }
 .mask { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 9999; }
 .big-box { background: #fff; border-radius: 10px; padding: 16px; max-width: 90vw; max-height: 90vh; overflow: auto; }

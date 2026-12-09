@@ -18,7 +18,7 @@ from db import bj_now, get_db
 from models import Branch, Driver, Order, Payment, Product, Track, User, Vehicle
 from routers.orders import next_order_no
 from schemas import OrderDetail, TrackOut
-from security import current_user, require_admin
+from security import current_user
 
 router = APIRouter(prefix="/mobile", tags=["用户端APP"])
 
@@ -160,16 +160,16 @@ def products(db: Session = Depends(get_db)):
     return [_product_out(p) for p in rows]
 
 
-# ---------- 后台商品管理（仅管理员可写，APP 无写入口） ----------
+# ---------- 后台商品管理（后台操作员/管理员均可写，APP 无写入口） ----------
 @router.get("/admin/products")
 def admin_products(db: Session = Depends(get_db), _: User = Depends(current_user)):
-    """后台商品列表：任何登录用户可读，写操作才限管理员。"""
+    """后台商品列表：登录用户可读写；下架后 APP 列表立即不再展示。"""
     ensure_products(db)
     return [_product_out(p) for p in db.scalars(select(Product).order_by(Product.id.desc())).all()]
 
 
 @router.post("/admin/products/upload")
-async def admin_product_upload(file: UploadFile = File(...), _: User = Depends(require_admin)):
+async def admin_product_upload(file: UploadFile = File(...), _: User = Depends(current_user)):
     """后台上传商品主图 / 轮播图，返回 /static/uploads/admin/xxx 的可访问 URL。"""
     ext = Path(file.filename or "").suffix.lower()
     if ext not in IMAGE_EXTS:
@@ -183,7 +183,7 @@ async def admin_product_upload(file: UploadFile = File(...), _: User = Depends(r
 
 
 @router.post("/admin/products")
-def admin_product_create(payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_product_create(payload: dict, _: User = Depends(current_user), db: Session = Depends(get_db)):
     """后台新增商品，APP 列表会立即读取到。"""
     name = str(payload.get("name", "")).strip()
     if not name:
@@ -212,7 +212,7 @@ def admin_product_create(payload: dict, _: User = Depends(require_admin), db: Se
 
 
 @router.put("/admin/products/{pid}")
-def admin_product_update(pid: int, payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_product_update(pid: int, payload: dict, _: User = Depends(current_user), db: Session = Depends(get_db)):
     p = db.get(Product, pid)
     if not p:
         raise HTTPException(404, "商品不存在")
@@ -231,7 +231,7 @@ def admin_product_update(pid: int, payload: dict, _: User = Depends(require_admi
 
 
 @router.delete("/admin/products/{pid}")
-def admin_product_delete(pid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_product_delete(pid: int, _: User = Depends(current_user), db: Session = Depends(get_db)):
     """下架商品（保留数据，APP 不再展示）。"""
     p = db.get(Product, pid)
     if not p:
