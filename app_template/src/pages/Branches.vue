@@ -12,7 +12,8 @@ const city = ref('')
 const active = ref(null)
 const toast = ref('')
 const mapReady = ref(false)
-let map = null, meMarker = null, branchMarkers = [], watchId = null
+const searching = ref(false)
+let map = null, meMarker = null, branchMarkers = [], watchId = null, lastSearchPos = null
 
 const CITIES = {
   '杭州': [120.15, 30.28], '上海': [121.47, 31.23], '南京': [118.78, 32.06],
@@ -36,12 +37,74 @@ function refreshDistances() {
 }
 function fmtDist(d) { return d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(1) + ' km' }
 
+// ---------- 附近真实快递点：高德 POI 搜索 ----------
+// 把高德 POI 转成统一结构；id 用 poi_ 前缀避免与自有网点冲突
+function poiToBranch(poi) {
+  const lon = poi.location?.lng, lat = poi.location?.lat
+  if (lon == null || lat == null) return null
+  return {
+    id: 'poi_' + poi.id,
+    name: poi.name,
+    city: poi.cityname || poi.adname || '',
+    address: poi.address || '',
+    phone: poi.tel || '',
+    code: '快递点',
+    lon, lat,
+    distance_km: haversine(pos.value[0], pos.value[1], lon, lat),
+    source: 'poi',
+  }
+}
+
+// 以实时坐标搜索周围真实快递点（半径 8km，关键词按优先级尝试）
+async function searchNearbyPois() {
+  if (!window.AMap || !window.AMap.PlaceSearch) return []
+  const keywords = ['快递网点', '快递', '物流']
+  for (const kw of keywords) {
+    const got = await new Promise(resolve => {
+      const ps = new window.AMap.PlaceSearch({ pageSize: 40, pageIndex: 1, extensions: 'base' })
+      ps.searchNearBy(kw, [pos.value[0], pos.value[1]], 8000, (status, result) => {
+        if (status === 'complete' && result.poiList?.pois?.length) {
+          resolve(result.poiList.pois.map(poiToBranch).filter(Boolean))
+        } else resolve([])
+      })
+    })
+    if (got.length) return got
+  }
+  return []
+}
+
 async function loadBranches() {
+  searching.value = true
   try {
-    list.value = await api.get(`/mobile/nearby?lat=${pos.value[1]}&lon=${pos.value[0]}`)
+    // 1) 实时坐标搜索周围真实快递点（核心）
+    let pois = []
+    try { pois = await searchNearbyPois() } catch { /* POI 失败不影响自有网点 */ }
+
+    // 2) 自有网点作为补充
+    let own = []
+    try { own = await api.get(`/mobile/nearby?lat=${pos.value[1]}&lon=${pos.value[0]}`) } catch { /* ignore */ }
+
+    // 3) 合并：POI 全保留，自有网点只在 30km 内才插入（避免外省网点刷屏）
+    const nearOwn = own.filter(b => haversine(pos.value[0], pos.value[1], b.lon, b.lat) <= 30)
+    const merged = [...pois, ...nearOwn]
+
+    // 4) 若周围无任何点，保留最近的几个自有网点兜底，避免空白页
+    list.value = merged.length
+      ? merged
+      : own.slice().sort((a, b) => a.distance_km - b.distance_km).slice(0, 5)
     refreshDistances()
     if (mapReady.value) renderMarkers()
+    if (!merged.length && !own.length) toastMsg('周围未找到快递点，可切换城市或刷新定位')
   } catch (e) { toastMsg('网点加载失败：' + e.message) }
+  finally { searching.value = false }
+}
+
+// 位置变化超过 500m 才重新搜索，避免频繁请求
+function maybeReloadPois() {
+  if (!lastSearchPos || haversine(lastSearchPos[0], lastSearchPos[1], pos.value[0], pos.value[1]) >= 0.5) {
+    lastSearchPos = [pos.value[0], pos.value[1]]
+    loadBranches()
+  }
 }
 
 // ---------- 定位：高德精确定位 → 浏览器持续定位 → IP 兜底 → 城市中心 ----------
@@ -50,7 +113,7 @@ async function loadAmap(key, code) {
   window._AMapSecurityConfig = { securityJsCode: code }
   await new Promise((resolve, reject) => {
     const s = document.createElement('script')
-    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation`
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation,AMap.PlaceSearch`
     s.onload = resolve; s.onerror = () => reject(new Error('高德脚本加载失败'))
     document.head.appendChild(s)
   })
@@ -90,6 +153,7 @@ function startWatch() {
       const g = wgs2gcj(lng, lat)
       applyPos([+g[0].toFixed(6), +g[1].toFixed(6)], 'GPS 实时定位', p.coords.accuracy)
       refreshDistances()
+      maybeReloadPois()
     },
     () => {},
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 },
@@ -162,7 +226,8 @@ function renderMarkers() {
   const A = window.AMap
   branchMarkers.forEach(m => map.remove(m)); branchMarkers = []
   list.value.forEach(b => {
-    const mk = new A.Marker({ position: [b.lon, b.lat], icon: pin('#dc2626', '网'), title: b.name })
+    const isPoi = b.source === 'poi'
+    const mk = new A.Marker({ position: [b.lon, b.lat], icon: pin(isPoi ? '#f59e0b' : '#dc2626', isPoi ? '递' : '网'), title: b.name })
     mk.on('click', () => { active.value = b; map.setCenter([b.lon, b.lat]) })
     map.add(mk); branchMarkers.push(mk)
   })
@@ -224,23 +289,27 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
     <!-- 地图 -->
     <div class="card map-card">
       <div id="branch-map" class="map"></div>
-      <div class="map-tip">🔵 我的位置　🔴 网点　点红点查看详情</div>
+      <div class="map-tip">🔵 我的位置　🟠 周围快递点　🔴 自有网点　点标记查看详情</div>
     </div>
 
     <button class="primary send-btn" @click="showSend = true">📤 我要寄件</button>
 
-    <!-- 网点列表 -->
-    <div class="sec">附近网点（按距离排序 · 实时更新）</div>
-    <div v-if="!list.length" class="empty">网点加载中…</div>
+    <!-- 附近快递点列表 -->
+    <div class="sec">{{ cityName }}周围快递点（按距离排序 · 实时更新）</div>
+    <div v-if="searching" class="empty">正在搜索周围快递点…</div>
+    <div v-else-if="!list.length" class="empty">周围未找到快递点，可切换城市或刷新定位</div>
     <div v-for="b in list" :key="b.id" class="card" :class="{ active: active?.id === b.id }" @click="active = b">
       <div class="b-head">
         <b>{{ b.name }}</b>
         <span class="dist">{{ fmtDist(b.distance_km) }}</span>
       </div>
       <div class="muted">{{ b.city }} · {{ b.address }}</div>
-      <div class="muted">☎ {{ b.phone || '—' }} · 编码 {{ b.code }}</div>
+      <div class="muted">
+        <span class="src-tag" :class="b.source === 'poi' ? 'poi' : 'own'">{{ b.source === 'poi' ? '地图搜索' : '自有网点' }}</span>
+        ☎ {{ b.phone || '暂无电话' }}<template v-if="!b.source || b.source !== 'poi'"> · 编码 {{ b.code }}</template>
+      </div>
       <div class="b-acts" v-if="active?.id === b.id">
-        <a v-if="b.phone" class="mini-btn" :href="'tel:' + b.phone">📞 拨打电话</a>
+        <a v-if="b.phone && /^[\d\-\s,;]+$/.test(b.phone)" class="mini-btn" :href="'tel:' + b.phone.replace(/[^\d]/g, '').split(',')[0]">📞 拨打电话</a>
         <button class="mini-btn primary-mini" @click.stop="navigate(b)">🧭 导航前往</button>
       </div>
     </div>
@@ -286,5 +355,8 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
 .b-acts { display: flex; gap: 8px; margin-top: 10px; }
 .mini-btn { flex: 1; text-align: center; padding: 8px; font-size: 12px; border-radius: 8px; background: #f3f4f6; color: #374151; }
 .primary-mini { background: #2563eb; color: #fff; }
+.src-tag { display: inline-block; font-size: 10px; padding: 1px 6px; border-radius: 4px; margin-right: 5px; }
+.src-tag.poi { background: #fef3c7; color: #b45309; }
+.src-tag.own { background: #fee2e2; color: #b91c1c; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; margin-top: 10px; }
 </style>
