@@ -77,12 +77,43 @@ def _user_overview(db: Session, user: User | None) -> str:
     pays = dict(db.execute(
         select(Payment.status, func.count()).where(Payment.user_id == user.id).group_by(Payment.status)
     ).all())
+
+    pay_rows = db.scalars(
+        select(Payment).where(Payment.user_id == user.id).order_by(Payment.created_at.desc()).limit(10)
+    ).all()
+    pay_details = []
+    for p in pay_rows:
+        o = db.get(Order, p.order_id)
+        pay_details.append({
+            "单号": o.order_no if o else "",
+            "货物": o.goods if o else "",
+            "金额": float(p.amount or 0),
+            "方式": "微信" if p.method == "wechat" else "支付宝",
+            "状态": p.status,
+            "创建时间": p.created_at.strftime("%m-%d %H:%M") if p.created_at else "",
+        })
+
+    paid_order_ids = set(db.scalars(select(Payment.order_id).where(
+        Payment.user_id == user.id, Payment.status.in_(["paid", "approved"])
+    )).all())
+    pending_pay = [{
+        "单号": o["单号"], "货物": o["货物"], "状态": o["状态"],
+    } for o, raw in zip(my_orders, rows) if raw.status == "pending" and raw.id not in paid_order_ids]
+
+    last_addr = ""
+    if rows:
+        last = rows[0]
+        last_addr = f"{last.receiver_name} {last.receiver_phone} {last.receiver_address}".strip()
+
     return json.dumps({
         "昵称": user.display_name or user.username,
         "账号": user.username,
         "绑定手机号": user.bound_phone or "未绑定",
         "我的快递": my_orders,
         "我的支付记录": pays,
+        "支付明细": pay_details,
+        "待支付订单": pending_pay,
+        "最近收货信息": last_addr,
     }, ensure_ascii=False)
 
 
@@ -99,6 +130,7 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
         "当用户问的是其他领域的问题（学习、生活、编程、闲聊等）时，像普通 AI 助手一样正常回答，"
         "不要强行扯到物流或本平台，也不要说自己是物流专用助手。"
         "注意区分：下面的「系统实时数据」是平台汇总和近期运单/车辆/司机清单（不含电话地址），「当前用户数据」只属于提问的这个人，不要混为一谈。"
+        "当前用户数据里还包含支付明细、待支付订单和最近收货信息，问这些时要依据它们回答。"
         "用户问「我的快递/我的订单」时只能依据当前用户数据回答；平台近期运单不属于该用户，不能说成他的订单。"
         "用户问平台运营、异常运单、运力情况时，要依据系统实时数据回答，可以说查到了后台实时数据。"
         "排版要求：用 Markdown，可用 ### 小标题、**加粗**、- 列表和 | 表格 | 让回答清晰易读，"
