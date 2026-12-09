@@ -88,11 +88,10 @@ async function loadBranches() {
     const nearOwn = own.filter(b => haversine(pos.value[0], pos.value[1], b.lon, b.lat) <= 30)
     const merged = [...pois, ...nearOwn]
 
-    // 4) 若周围无任何点，保留最近的几个自有网点兜底，避免空白页
-    list.value = merged.length
-      ? merged
-      : own.slice().sort((a, b) => a.distance_km - b.distance_km).slice(0, 5)
+    // 4) 按距离排序后只保留最近 4 个；周围无点时用自有网点兜底
+    list.value = merged.length ? merged : own
     refreshDistances()
+    list.value = list.value.slice(0, 4)
     if (mapReady.value) renderMarkers()
     if (!merged.length && !own.length) toastMsg('周围未找到快递点，可切换城市或刷新定位')
   } catch (e) { toastMsg('网点加载失败：' + e.message) }
@@ -295,7 +294,7 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
     <button class="primary send-btn" @click="showSend = true">📤 我要寄件</button>
 
     <!-- 附近快递点列表 -->
-    <div class="sec">{{ cityName }}周围快递点（按距离排序 · 实时更新）</div>
+    <div class="sec">{{ cityName }}周围快递点（最近 4 个 · 实时更新）</div>
     <div v-if="searching" class="empty">正在搜索周围快递点…</div>
     <div v-else-if="!list.length" class="empty">周围未找到快递点，可切换城市或刷新定位</div>
     <div v-for="b in list" :key="b.id" class="card" :class="{ active: active?.id === b.id }" @click="active = b">
