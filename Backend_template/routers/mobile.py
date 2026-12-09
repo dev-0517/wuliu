@@ -244,7 +244,13 @@ def admin_product_delete(pid: int, _: User = Depends(current_user), db: Session 
 
 @router.post("/buy/{pid}")
 def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    receiver_name = str(payload.get("receiver_name", "")).strip()
+    receiver_phone = str(payload.get("receiver_phone", "")).strip()
     addr = str(payload.get("address", "")).strip()
+    if not receiver_name:
+        raise HTTPException(400, "请填写收货人姓名")
+    if not re.fullmatch(r"1[3-9]\d{9}", receiver_phone):
+        raise HTTPException(400, "请填写正确的11位手机号")
     if not addr:
         raise HTTPException(400, "请填写收货地址")
     ensure_products(db)
@@ -257,8 +263,8 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
         sender_name="智慧商城仓库",
         sender_phone="10086",
         sender_address=first.city + "·商城前置仓" if first else "杭州·商城前置仓",
-        receiver_name=user.username,
-        receiver_phone=user.username,
+        receiver_name=receiver_name,
+        receiver_phone=receiver_phone,
         receiver_address=addr,
         origin_branch_id=first.id if first else None,
         goods=f"{p.name} ×1",

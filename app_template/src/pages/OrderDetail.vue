@@ -91,6 +91,7 @@ async function cancelOrder() {
           <div>货物：{{ order.goods }}（{{ order.weight_kg }}kg）</div>
           <div>寄件：{{ order.sender_address }}</div>
           <div>收件：{{ order.receiver_address }}</div>
+          <div v-if="order.receiver_name">收货人：{{ order.receiver_name }} {{ order.receiver_phone }}</div>
           <div v-if="order.contact_phone" class="phone-line">
             联系电话：<a :href="`tel:${order.contact_phone}`" class="tel">{{ order.contact_phone }} 📞 点击拨打</a>
           </div>

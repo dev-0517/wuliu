@@ -34,10 +34,15 @@ const payStep = ref('pick')     // pick=选支付方式 / qr=扫码付款 / done
 const payBusy = ref(false)
 const myPays = ref([])
 
-// 地址填写弹窗
+// 收货信息填写弹窗（姓名/电话/地址自动记忆到本机）
 const addrModal = ref(false)
 const addrProduct = ref(null)
-const address = ref(localStorage.getItem('wuliu_address') || '')
+const ADDR_KEY = 'wuliu_receiver'
+const receiver = ref({ name: '', phone: '', address: '' })
+try {
+  const saved = JSON.parse(localStorage.getItem(ADDR_KEY) || '{}')
+  receiver.value = { name: saved.name || '', phone: saved.phone || '', address: saved.address || '' }
+} catch { /* 忽略旧数据格式 */ }
 
 // 商品详情弹窗
 const detail = ref(null)
@@ -126,14 +131,24 @@ function buy(p) {
 }
 
 async function submitBuy() {
-  const addr = address.value.trim()
-  if (!addr) { toastMsg('请填写收货地址'); return }
-  localStorage.setItem('wuliu_address', addr)
+  const info = {
+    name: receiver.value.name.trim(),
+    phone: receiver.value.phone.trim(),
+    address: receiver.value.address.trim(),
+  }
+  if (!info.name) { toastMsg('请填写收货人姓名'); return }
+  if (!/^1[3-9]\d{9}$/.test(info.phone)) { toastMsg('请填写正确的11位手机号'); return }
+  if (!info.address) { toastMsg('请填写收货地址'); return }
+  localStorage.setItem(ADDR_KEY, JSON.stringify(info))
   const p = addrProduct.value
   buying.value = p.id
   addrModal.value = false
   try {
-    const data = await api.post(`/mobile/buy/${p.id}`, { address: addr })
+    const data = await api.post(`/mobile/buy/${p.id}`, {
+      receiver_name: info.name,
+      receiver_phone: info.phone,
+      address: info.address,
+    })
     payProduct.value = p
     payOrder.value = data
     payStep.value = 'pick'
@@ -314,13 +329,25 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
       </div>
     </div>
 
-    <!-- 地址填写弹窗 -->
+    <!-- 收货信息填写弹窗 -->
     <div v-if="addrModal" class="mask" @click.self="addrModal = false">
       <div class="sheet">
-        <h3>填写收货地址</h3>
+        <h3>填写收货信息</h3>
         <p class="muted">{{ addrProduct?.name }} · <b class="price">¥{{ addrProduct?.price }}</b></p>
-        <textarea v-model="address" class="addr-input" rows="3"
-                  placeholder="请输入详细地址，如：xx省xx市xx区xx路xx号"></textarea>
+        <div class="addr-field">
+          <label>收货人姓名</label>
+          <input v-model="receiver.name" class="addr-input" placeholder="请输入收货人姓名" />
+        </div>
+        <div class="addr-field">
+          <label>联系电话</label>
+          <input v-model="receiver.phone" class="addr-input" type="tel" maxlength="11" placeholder="用于到货通知的11位手机号" />
+        </div>
+        <div class="addr-field">
+          <label>收货地址</label>
+          <textarea v-model="receiver.address" class="addr-input" rows="3"
+                    placeholder="请输入详细地址，如：xx省xx市xx区xx路xx号"></textarea>
+        </div>
+        <p class="muted addr-tip">信息会同步到后台，货物到达后用于通知收货人</p>
         <button class="m-btn" :disabled="buying !== 0" @click="submitBuy">
           {{ buying !== 0 ? '下单中…' : '确认下单' }}
         </button>
@@ -403,11 +430,14 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .m-btn.alipay { background: #1677ff; }
 .m-btn:disabled { opacity: .55; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; }
+.addr-field { margin-bottom: 12px; text-align: left; }
+.addr-field label { display: block; font-size: 12px; color: #6b7280; margin-bottom: 5px; }
 .addr-input {
   width: 100%; border: 1px solid #e5e7eb; border-radius: 10px;
-  padding: 10px 12px; font-size: 14px; margin-bottom: 14px; resize: none;
+  padding: 10px 12px; font-size: 14px; resize: none;
 }
 .addr-input:focus { outline: none; border-color: #2563eb; }
+.addr-tip { text-align: center !important; margin-bottom: 12px !important; }
 
 /* 商品详情弹窗 */
 .prod { cursor: pointer; }

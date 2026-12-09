@@ -1,11 +1,39 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import api from '../api'
 
 const messages = ref([])        // {role:'user'|'ai', content, time}
 const input = ref('')
 const loading = ref(false)
 const listEl = ref(null)
+
+// 对话记忆：按当前用户保存到本机，切页/刷新后继续接着聊
+function storageKey() {
+  try {
+    const u = JSON.parse(localStorage.getItem('user') || '{}')
+    return `wuliu_ai_messages_${u.id || u.username || 'guest'}`
+  } catch {
+    return 'wuliu_ai_messages_guest'
+  }
+}
+const MEM_KEY = storageKey()
+try {
+  const saved = JSON.parse(localStorage.getItem(MEM_KEY) || '[]')
+  if (Array.isArray(saved)) {
+    messages.value = saved
+      .filter(m => m && ['user', 'ai'].includes(m.role) && typeof m.content === 'string')
+      .slice(-40)
+  }
+} catch { /* 忽略损坏的旧记录 */ }
+watch(messages, () => {
+  localStorage.setItem(MEM_KEY, JSON.stringify(messages.value.slice(-40)))
+}, { deep: true })
+onMounted(scrollBottom)
+
+function clearHistory() {
+  messages.value = []
+  localStorage.removeItem(MEM_KEY)
+}
 
 const suggestions = [
   '今天整体运营情况怎么样？',
@@ -99,9 +127,13 @@ async function ask(q) {
   <div class="ai-page">
     <header class="hero">
       <div class="hero-ico">✦</div>
-      <div>
+      <div class="hero-text">
         <h1>AI 智能助手</h1>
         <p>运单 · 车辆 · 司机 · 网点，一句话就能问</p>
+        <div class="memory-bar">
+          <span>记忆已开启 · 已保存 {{ messages.length }} 条对话</span>
+          <button v-if="messages.length" @click="clearHistory">清空</button>
+        </div>
       </div>
     </header>
 
@@ -139,9 +171,12 @@ async function ask(q) {
 <style scoped>
 .ai-page {
   display: flex; flex-direction: column;
+  width: 100%; max-width: 480px;
   height: 100vh; height: 100dvh;
+  margin: 0 auto;
   padding-bottom: calc(58px + env(safe-area-inset-bottom));
   background: #f4f6fa;
+  box-shadow: 0 0 24px rgba(15, 23, 42, .08);
 }
 .hero {
   display: flex; align-items: center; gap: 12px;
@@ -149,6 +184,15 @@ async function ask(q) {
   border-radius: 14px; color: #fff;
   background: linear-gradient(120deg, #4f46e5, #7c3aed 60%, #a78bfa);
   box-shadow: 0 6px 16px rgba(79, 70, 229, .18);
+}
+.hero-text { flex: 1; min-width: 0; }
+.memory-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 7px; font-size: 11px; opacity: .92;
+}
+.memory-bar button {
+  background: rgba(255, 255, 255, .2); color: #fff;
+  border-radius: 10px; padding: 2px 9px; font-size: 11px;
 }
 .hero-ico {
   width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0;
