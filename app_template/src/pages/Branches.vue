@@ -20,7 +20,22 @@ const CITIES = {
   '北京': [116.40, 39.90], '广州': [113.26, 23.13], '深圳': [114.06, 22.54],
   '成都': [104.07, 30.67], '武汉': [114.31, 30.60],
 }
-const cityName = computed(() => city.value || '当前位置')
+const cityName = computed(() => city.value || '定位中…')
+let lastGeoPos = null
+
+// 逆地理编码：实时坐标 → 当前城市名（位置变化超过 2km 才重新反查）
+function geocodeCity(lng, lat) {
+  if (!window.AMap || !window.AMap.Geocoder) return
+  if (lastGeoPos && haversine(lastGeoPos[0], lastGeoPos[1], lng, lat) < 2) return
+  lastGeoPos = [lng, lat]
+  const geocoder = new window.AMap.Geocoder({ city: '', radius: 1000 })
+  geocoder.getAddress([lng, lat], (status, result) => {
+    if (status === 'complete' && result.regeocode) {
+      const ac = result.regeocode.addressComponent || {}
+      city.value = (ac.city || ac.province || '').replace(/市$/, '')
+    }
+  })
+}
 
 // 坐标合法性：中国范围（过滤掉落到国外的错误定位）
 function validCN(lng, lat) { return lng > 73 && lng < 136 && lat > 17 && lat < 54 }
@@ -112,7 +127,7 @@ async function loadAmap(key, code) {
   window._AMapSecurityConfig = { securityJsCode: code }
   await new Promise((resolve, reject) => {
     const s = document.createElement('script')
-    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation,AMap.PlaceSearch`
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation,AMap.PlaceSearch,AMap.Geocoder`
     s.onload = resolve; s.onerror = () => reject(new Error('高德脚本加载失败'))
     document.head.appendChild(s)
   })
@@ -173,8 +188,8 @@ function wgs2gcj(lng, lat) {
 
 function applyPos([lng, lat], source, accuracy) {
   pos.value = [lng, lat]
-  city.value = ''
   loc.value = { source, accuracy: Math.round(accuracy || 0), time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) }
+  geocodeCity(lng, lat)
   if (mapReady.value) { map.setCenter([lng, lat]); updateMeMarker() }
 }
 
@@ -192,13 +207,6 @@ async function ipFallback() {
     toastMsg('定位失败，已使用默认城市中心，可手动切换')
   }
   await loadBranches()
-}
-
-function pickCity(name) {
-  if (watchId) { navigator.geolocation.clearWatch(watchId); watchId = null }
-  applyPos(CITIES[name], '手动选择 ' + name, 0)
-  city.value = name
-  loadBranches()
 }
 
 // ---------- 地图 ----------
@@ -279,10 +287,7 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
         </div>
         <button class="reloc" @click="locate">刷新定位</button>
       </div>
-      <div class="coords">经度 {{ pos[0].toFixed(5) }}　纬度 {{ pos[1].toFixed(5) }}</div>
-      <div class="city-row">
-        <span class="city-tag" v-for="(c, name) in CITIES" :key="name" :class="{ on: city === name }" @click="pickCity(name)">{{ name }}</span>
-      </div>
+      <div class="coords">📍 当前定位城市：<b>{{ cityName }}</b>　·　经度 {{ pos[0].toFixed(5) }}　纬度 {{ pos[1].toFixed(5) }}</div>
     </div>
 
     <!-- 地图 -->
@@ -339,10 +344,8 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
 .loc-info { flex: 1; }
 .loc-info .muted { font-size: 11px; }
 .reloc { background: rgba(255,255,255,.2); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; }
-.coords { font-size: 11px; opacity: .85; margin-top: 8px; }
-.city-row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
-.city-tag { padding: 3px 12px; border-radius: 999px; background: rgba(255,255,255,.2); font-size: 12px; }
-.city-tag.on { background: #fff; color: #2563eb; font-weight: 600; }
+.coords { font-size: 11px; opacity: .9; margin-top: 8px; }
+.coords b { font-size: 13px; }
 .map-card { padding: 8px; }
 .map { width: 100%; height: 300px; border-radius: 10px; }
 .map-tip { font-size: 11px; color: #9ca3af; text-align: center; padding-top: 6px; }
