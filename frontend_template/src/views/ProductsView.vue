@@ -10,7 +10,8 @@ const form = reactive({
   color: '#e0f2fe', image: '', detail: '', banners: [],
 })
 const editing = ref(null)
-const bigImg = ref('')   // 放大预览的图片 URL
+const bigImg = ref('')       // 放大预览的图片 URL
+const confirmProduct = ref(null)  // 待下架确认的商品
 
 async function load() {
   try { items.value = await api.get('/mobile/admin/products'); error.value = '' }
@@ -70,8 +71,10 @@ async function save() {
   busy.value = false
 }
 
-async function toggle(p) {
-  if (!window.confirm(`确定下架「${p.name}」吗？下架后用户端商城会立即看不到该商品。`)) return
+async function doToggle() {
+  const p = confirmProduct.value
+  if (!p) return
+  confirmProduct.value = null
   try {
     await api.delete(`/mobile/admin/products/${p.id}`)
     await load()
@@ -180,7 +183,7 @@ onMounted(load)
         </div>
         <div class="acts">
           <button class="link" @click="edit(p)">编辑</button>
-          <button v-if="p.active !== 0" class="link danger" @click="toggle(p)">下架</button>
+          <button v-if="p.active !== 0" class="link danger" @click="confirmProduct = p">下架</button>
         </div>
       </div>
     </div>
@@ -195,6 +198,18 @@ onMounted(load)
         </div>
         <img :src="bigImg" alt="商品图片预览" />
         <div class="big-url">{{ bigImg }}</div>
+      </div>
+    </div>
+
+    <!-- 下架确认弹窗 -->
+    <div v-if="confirmProduct" class="mask" @click="confirmProduct = null">
+      <div class="confirm-box" @click.stop>
+        <div class="confirm-title">确认下架商品</div>
+        <p>确定下架「{{ confirmProduct.name }}」吗？<br />下架后用户端商城会立即看不到该商品。</p>
+        <div class="confirm-btns">
+          <button class="link" @click="confirmProduct = null">取消</button>
+          <button class="primary" @click="doToggle">确认下架</button>
+        </div>
       </div>
     </div>
   </div>
@@ -233,4 +248,8 @@ onMounted(load)
 .big-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; margin-bottom: 10px; font-weight: 600; }
 .big-box img { display: block; max-width: 76vw; max-height: 68vh; object-fit: contain; border-radius: 6px; background: #f3f4f6; }
 .big-url { font-size: 11px; color: #9ca3af; margin-top: 8px; word-break: break-all; max-width: 76vw; }
+.confirm-box { background: #fff; border-radius: 10px; padding: 22px 26px; width: 380px; max-width: 90vw; }
+.confirm-title { font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+.confirm-box p { font-size: 13px; color: #4b5563; line-height: 1.8; margin: 0; }
+.confirm-btns { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
 </style>

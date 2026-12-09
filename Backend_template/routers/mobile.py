@@ -149,7 +149,8 @@ def _banners(p: Product) -> list[str]:
 def _product_out(p: Product) -> dict:
     return {"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
             "price": float(p.price), "color": p.color, "stock": p.stock,
-            "image": p.image, "detail": p.detail, "banners": _banners(p)}
+            "image": p.image, "detail": p.detail, "banners": _banners(p),
+            "active": int(getattr(p, "active", 1) or 0)}
 
 
 @router.get("/products")
