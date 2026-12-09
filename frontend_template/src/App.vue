@@ -33,15 +33,15 @@ const user = computed(() => {
 })
 
 const menus = [
-  { name: 'dashboard', label: '运营总览', path: '/' },
-  { name: 'orders', label: '运单管理', path: '/orders' },
-  { name: 'payments', label: '支付审核', path: '/payments' },
-  { name: 'vehicles', label: '车辆管理', path: '/vehicles' },
-  { name: 'drivers', label: '司机管理', path: '/drivers' },
-  { name: 'branches', label: '网点管理', path: '/branches' },
-  { name: 'products', label: '商品管理', path: '/products' },
-  { name: 'location', label: '定位系统', path: '/location' },
-  { name: 'users', label: '用户管理', path: '/users' }
+  { name: 'dashboard', label: '运营总览', path: '/', icon: '▦' },
+  { name: 'orders', label: '运单管理', path: '/orders', icon: '▤' },
+  { name: 'payments', label: '支付审核', path: '/payments', icon: '¥' },
+  { name: 'vehicles', label: '车辆管理', path: '/vehicles', icon: '▭' },
+  { name: 'drivers', label: '司机管理', path: '/drivers', icon: '☻' },
+  { name: 'branches', label: '网点管理', path: '/branches', icon: '⌂' },
+  { name: 'products', label: '商品管理', path: '/products', icon: '◈' },
+  { name: 'location', label: '定位系统', path: '/location', icon: '◎' },
+  { name: 'users', label: '用户管理', path: '/users', icon: '♙' }
 ]
 
 function logout() {
@@ -68,7 +68,7 @@ function logout() {
           :to="m.path"
           :class="{ active: route.name === m.name || (m.name === 'orders' && route.name === 'order-detail') }"
         >
-          {{ m.label }}
+          <span class="ico">{{ m.icon }}</span>{{ m.label }}
         </router-link>
       </nav>
     </aside>

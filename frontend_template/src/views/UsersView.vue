@@ -8,9 +8,10 @@ const toast = ref('')
 const keyword = ref('')
 const loading = ref(false)
 const form = reactive({ username: '', password: '', role: 'operator', display_name: '', active: 1 })
-const editing = ref(null)          // 正在编辑的 id
+const detail = ref(null)           // 点击行打开的详情用户
+const editing = ref(false)         // 详情内是否编辑态
 const editForm = reactive({ display_name: '', bound_phone: '', role: 'operator', active: 1 })
-const resetFor = ref(null)         // 正在重置密码的用户
+const resetFor = ref(false)        // 详情内重置密码
 const resetPwd = ref('')
 
 const user = computed(() => {
@@ -33,6 +34,14 @@ async function load() {
   finally { loading.value = false }
 }
 
+function openDetail(u) {
+  detail.value = u
+  editing.value = false
+  resetFor.value = false
+  resetPwd.value = ''
+  Object.assign(editForm, { display_name: u.display_name || '', bound_phone: u.bound_phone || '', role: u.role, active: u.active })
+}
+
 async function add() {
   error.value = ''
   if (!form.username || !form.password) { error.value = '账号和密码必填'; return }
@@ -43,23 +52,20 @@ async function add() {
   } catch (e) { error.value = e.message }
 }
 
-function startEdit(u) {
-  editing.value = u.id
-  Object.assign(editForm, { display_name: u.display_name || '', bound_phone: u.bound_phone || '', role: u.role, active: u.active })
-}
 async function saveEdit() {
   error.value = ''
   try {
-    await api.put(`/auth/admin/users/${editing.value}`, { ...editForm })
-    editing.value = null; msg('已保存'); await load()
+    const r = await api.put(`/auth/admin/users/${detail.value.id}`, { ...editForm })
+    Object.assign(detail.value, r); editing.value = false; msg('已保存'); await load()
   } catch (e) { error.value = e.message }
 }
 
 async function toggle(u) {
   error.value = ''
   try {
-    await api.put(`/auth/admin/users/${u.id}`, { active: u.active ? 0 : 1 })
-    msg(u.active ? '账号已停用' : '账号已启用'); await load()
+    const r = await api.put(`/auth/admin/users/${u.id}`, { active: u.active ? 0 : 1 })
+    if (detail.value?.id === u.id) Object.assign(detail.value, r)
+    msg(u.active ? '已禁止该用户登录' : '已恢复使用该账号'); await load()
   } catch (e) { error.value = e.message }
 }
 
@@ -67,26 +73,22 @@ async function doReset() {
   error.value = ''
   if (!resetPwd.value) { error.value = '新密码必填'; return }
   try {
-    await api.post(`/auth/admin/users/${resetFor.value}/reset-password`, { password: resetPwd.value })
-    resetFor.value = null; resetPwd.value = ''; msg('密码已重置'); await load()
+    await api.post(`/auth/admin/users/${detail.value.id}/reset-password`, { password: resetPwd.value })
+    resetFor.value = false; resetPwd.value = ''; msg('密码已重置')
   } catch (e) { error.value = e.message }
 }
 
 onMounted(load)
 </script>
 
-<style scoped>
-.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 13px; z-index: 99; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
-</style>
-
 <template>
   <div>
     <div class="page-head">
       <h3>用户管理</h3>
-      <span class="muted" style="font-size: 13px">管理平台所有账号 · 共 {{ items.length }} 个用户（启用管理员 {{ adminCount }}）</span>
+      <span class="muted" style="font-size: 13px">共 {{ items.length }} 个用户 · 启用管理员 {{ adminCount }} · 点击任意行查看注册详情</span>
     </div>
 
-    <p v-if="!isAdmin" class="err" style="margin: 0 0 12px">当前为操作员账号：可查看用户列表；新增 / 编辑 / 停用 / 重置密码需管理员账号登录。</p>
+    <p v-if="!isAdmin" class="err" style="margin: 0 0 12px">当前为操作员账号：可查看用户列表；新增 / 编辑 / 禁止使用 / 重置密码需管理员账号登录。</p>
 
     <div v-if="isAdmin" class="panel">
       <div class="page-head"><h3>新增账号</h3></div>
@@ -94,60 +96,111 @@ onMounted(load)
         <input v-model="form.username" placeholder="登录账号" style="width: 150px" />
         <input v-model="form.password" placeholder="初始密码" style="width: 150px" />
         <input v-model="form.display_name" placeholder="昵称（选填）" style="width: 140px" />
-        <select v-model="form.role" style="width: 120px">
-          <option value="operator">操作员</option>
-          <option value="admin">管理员</option>
-        </select>
+        <select v-model="form.role" style="width: 120px"><option value="operator">操作员</option><option value="admin">管理员</option></select>
         <button class="primary" @click="add">添加账号</button>
       </div>
-      <p class="muted" style="font-size: 12px; margin: 8px 0 0">账号即登录用户名；管理员拥有全部操作权限，操作员只能查看。停用后该账号将无法登录。</p>
       <p v-if="error" class="err" style="margin: 10px 0 0">{{ error }}</p>
     </div>
 
-    <div class="panel" style="margin-top: 12px">
-      <div class="row">
-        <input v-model="keyword" placeholder="搜索账号 / 昵称 / 绑定手机号" class="grow" />
-      </div>
+    <!-- 用户列表 -->
+    <div class="panel" style="margin-top: 12px; padding: 0; overflow: hidden">
+      <div class="list-toolbar"><input v-model="keyword" placeholder="搜索账号 / 昵称 / 绑定手机号" class="grow" /></div>
+      <table class="user-table">
+        <thead><tr><th>用户</th><th>账号</th><th>角色</th><th>状态</th><th>绑定手机</th><th>注册时间</th><th></th></tr></thead>
+        <tbody>
+          <tr v-for="u in filtered" :key="u.id" @click="openDetail(u)" :class="{ disabled: !u.active }">
+            <td><span class="avatar sm" :style="{ background: u.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">{{ (u.display_name || u.username)[0] }}</span>{{ u.display_name || '—' }}</td>
+            <td class="mono">{{ u.username }}</td>
+            <td>{{ u.role === 'admin' ? '管理员' : '操作员' }}</td>
+            <td><span class="pill" :class="u.active ? 'on' : 'off'">{{ u.active ? '启用' : '已禁止' }}</span></td>
+            <td>{{ u.bound_phone || '—' }}</td>
+            <td>{{ u.created_at || '—' }}</td>
+            <td class="arrow">›</td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-if="!filtered.length && !loading" class="empty">{{ keyword ? '没有匹配的用户' : '暂无用户' }}</div>
     </div>
 
-    <div class="card-grid">
-      <div v-for="u in filtered" :key="u.id" class="card-item">
-        <div style="display: flex; align-items: center; gap: 12px">
-          <span class="avatar" :style="{ background: u.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">{{ (u.display_name || u.username)[0] }}</span>
-          <div>
-            <div class="card-title" style="margin-bottom: 2px">{{ u.display_name || u.username }}</div>
-            <div class="card-sub">账号 {{ u.username }} · ID {{ u.id }}</div>
-          </div>
+    <!-- 注册详情 -->
+    <div v-if="detail" class="mask" @click.self="detail = null">
+      <div class="dialog">
+        <div class="dialog-head">
+          <h3>用户注册详情</h3>
+          <button class="close" @click="detail = null">×</button>
         </div>
-        <div class="card-row"><span class="k">角色</span><span>{{ u.role === 'admin' ? '管理员' : '操作员' }}</span></div>
-        <div class="card-row"><span class="k">状态</span><span :style="{ color: u.active ? 'var(--ok)' : 'var(--danger)' }">{{ u.active ? '启用' : '已停用' }}</span></div>
-        <div class="card-row"><span class="k">绑定手机</span><span>{{ u.bound_phone || '—' }}</span></div>
-        <div class="card-row"><span class="k">注册时间</span><span>{{ u.created_at || '—' }}</span></div>
+        <div class="dialog-body">
+          <div class="detail-user">
+            <span class="avatar" :style="{ background: detail.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">{{ (detail.display_name || detail.username)[0] }}</span>
+            <div><b>{{ detail.display_name || detail.username }}</b><div class="muted">账号 {{ detail.username }} · ID {{ detail.id }}</div></div>
+            <span class="pill" :class="detail.active ? 'on' : 'off'">{{ detail.active ? '启用中' : '已禁止使用' }}</span>
+          </div>
 
-        <template v-if="editing === u.id">
-          <div class="row" style="margin-top: 8px">
-            <input v-model="editForm.display_name" placeholder="昵称" style="width: 110px" />
-            <input v-model="editForm.bound_phone" placeholder="绑定手机" style="width: 130px" />
-          </div>
-          <div class="row" style="margin-top: 6px">
-            <select v-model="editForm.role" style="width: 120px"><option value="operator">操作员</option><option value="admin">管理员</option></select>
-            <select v-model.number="editForm.active" style="width: 100px"><option :value="1">启用</option><option :value="0">停用</option></select>
-          </div>
-          <div class="card-foot"><button class="primary" @click="saveEdit">保存</button><button @click="editing = null">取消</button></div>
-        </template>
-        <template v-else-if="resetFor === u.id">
-          <div class="row" style="margin-top: 8px"><input v-model="resetPwd" placeholder="输入新密码" type="password" style="width: 160px" /></div>
-          <div class="card-foot"><button class="primary" @click="doReset">确认重置</button><button @click="resetFor = null">取消</button></div>
-        </template>
-        <div v-else-if="isAdmin" class="card-foot">
-          <button class="link" @click="startEdit(u)">编辑</button>
-          <button class="link" @click="resetFor = u.id; resetPwd = ''">重置密码</button>
-          <button class="link" :style="{ color: u.active ? 'var(--danger)' : 'var(--ok)' }" @click="toggle(u)">{{ u.active ? '停用' : '启用' }}</button>
+          <template v-if="editing">
+            <div class="field"><label>昵称</label><input v-model="editForm.display_name" /></div>
+            <div class="field"><label>绑定手机</label><input v-model="editForm.bound_phone" /></div>
+            <div class="field"><label>角色</label><select v-model="editForm.role"><option value="operator">操作员</option><option value="admin">管理员</option></select></div>
+            <div class="field"><label>状态</label><select v-model.number="editForm.active"><option :value="1">启用</option><option :value="0">禁止使用</option></select></div>
+            <div class="dialog-acts"><button class="primary" @click="saveEdit">保存</button><button @click="editing = false">取消</button></div>
+          </template>
+          <template v-else-if="resetFor">
+            <div class="field"><label>新密码</label><input v-model="resetPwd" type="password" placeholder="输入新密码" /></div>
+            <div class="dialog-acts"><button class="primary" @click="doReset">确认重置</button><button @click="resetFor = false">取消</button></div>
+          </template>
+          <template v-else>
+            <div class="info-grid">
+              <div><span class="k">账号</span><span>{{ detail.username }}</span></div>
+              <div><span class="k">角色</span><span>{{ detail.role === 'admin' ? '管理员' : '操作员' }}</span></div>
+              <div><span class="k">注册时间</span><span>{{ detail.created_at || '—' }}</span></div>
+              <div><span class="k">账号状态</span><span>{{ detail.active ? '正常使用' : '已禁止使用' }}</span></div>
+              <div><span class="k">绑定手机</span><span>{{ detail.bound_phone || '—' }}</span></div>
+              <div><span class="k">绑定微信</span><span>{{ detail.bound_wechat || '—' }}</span></div>
+              <div><span class="k">绑定 QQ</span><span>{{ detail.bound_qq || '—' }}</span></div>
+              <div><span class="k">用户 ID</span><span>{{ detail.id }}</span></div>
+            </div>
+            <div v-if="isAdmin" class="dialog-acts">
+              <button @click="editing = true">编辑资料</button>
+              <button @click="resetFor = true">重置密码</button>
+              <button class="danger" @click="toggle(detail)">{{ detail.active ? '禁止使用' : '恢复使用' }}</button>
+            </div>
+          </template>
         </div>
       </div>
     </div>
-    <div v-if="!filtered.length && !loading" class="empty">{{ keyword ? '没有匹配的用户' : '暂无用户' }}</div>
 
     <div v-if="toast" class="toast">{{ toast }}</div>
   </div>
 </template>
+
+<style scoped>
+.list-toolbar { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.user-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.user-table th { text-align: left; padding: 9px 14px; background: var(--accent-soft); color: var(--muted); font-weight: 600; font-size: 12px; }
+.user-table td { padding: 10px 14px; border-top: 1px solid var(--line); }
+.user-table tbody tr { cursor: pointer; }
+.user-table tbody tr:hover { background: var(--accent-tint); }
+.user-table tbody tr.disabled { opacity: .6; }
+.user-table td.arrow { color: var(--muted); font-size: 18px; text-align: right; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.avatar.sm { width: 26px; height: 26px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; margin-right: 8px; vertical-align: middle; }
+.pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; }
+.pill.on { background: #e7f7ee; color: var(--ok); }
+.pill.off { background: #fdeaea; color: var(--danger); }
+.mask { position: fixed; inset: 0; background: rgba(15,23,42,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.dialog { width: 460px; max-width: 92vw; background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.25); overflow: hidden; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.dialog-head h3 { margin: 0; font-size: 15px; }
+.close { border: none; background: none; font-size: 22px; color: var(--muted); cursor: pointer; line-height: 1; }
+.dialog-body { padding: 18px; }
+.detail-user { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.detail-user .avatar { width: 44px; height: 44px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.detail-user .pill { margin-left: auto; }
+.info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
+.info-grid > div { display: flex; flex-direction: column; gap: 3px; }
+.info-grid .k { font-size: 11px; color: var(--muted); }
+.field { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.field label { width: 80px; font-size: 13px; color: var(--muted); }
+.field input, .field select { flex: 1; }
+.dialog-acts { display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 13px; z-index: 99; }
+</style>
