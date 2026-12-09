@@ -162,7 +162,8 @@ def products(db: Session = Depends(get_db)):
 
 # ---------- 后台商品管理（仅管理员可写，APP 无写入口） ----------
 @router.get("/admin/products")
-def admin_products(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def admin_products(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """后台商品列表：任何登录用户可读，写操作才限管理员。"""
     ensure_products(db)
     return [_product_out(p) for p in db.scalars(select(Product).order_by(Product.id.desc())).all()]
 

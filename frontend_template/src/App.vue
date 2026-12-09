@@ -14,7 +14,8 @@ const themes = {
   payments: ['#c2800b', '#fbf0d9', '#fffcf5'],
   vehicles: ['#0d9488', '#d9f1ed', '#f5fbfa'],
   drivers: ['#7c3aed', '#ece7fd', '#faf8ff'],
-  branches: ['#059669', '#d8f2e5', '#f5fbf8']
+  branches: ['#059669', '#d8f2e5', '#f5fbf8'],
+  products: ['#c2800b', '#fbf0d9', '#fffcf5']
 }
 const theme = computed(() => {
   const key = String(route.name || '').replace(/-(new|detail)$/, '')
