@@ -1,126 +1,248 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
 const route = useRoute()
 const router = useRouter()
 const list = ref([])
-const loading = ref(false)
-const located = ref(false)
+const pos = ref([120.15, 30.28])          // 当前位置 [lng, lat]（高德坐标）
+const loc = ref({ source: '定位中…', accuracy: 0, time: '' })
+const city = ref('')
+const active = ref(null)
 const toast = ref('')
+const mapReady = ref(false)
+let map = null, meMarker = null, branchMarkers = [], watchId = null
 
-const CITIES = { '杭州': [120.15, 30.28], '上海': [121.47, 31.23], '南京': [118.78, 32.06] }
-const pos = ref(CITIES['杭州'])
-const city = ref('杭州')
+const CITIES = {
+  '杭州': [120.15, 30.28], '上海': [121.47, 31.23], '南京': [118.78, 32.06],
+  '北京': [116.40, 39.90], '广州': [113.26, 23.13], '深圳': [114.06, 22.54],
+  '成都': [104.07, 30.67], '武汉': [114.31, 30.60],
+}
+const cityName = computed(() => city.value || '当前位置')
 
-async function locate() {
-  loading.value = true
-  // 定位链：① 高德精确定位(仅HTTPS可用) → ② 后端IP定位(任何环境可用) → ③ 市中心
+// 坐标合法性：中国范围（过滤掉落到国外的错误定位）
+function validCN(lng, lat) { return lng > 73 && lng < 136 && lat > 17 && lat < 54 }
+function haversine(lon1, lat1, lon2, lat2) {
+  const r = 6371, p1 = lat1 * Math.PI / 180, p2 = lat2 * Math.PI / 180
+  const dp = (lat2 - lat1) * Math.PI / 180, dl = (lon2 - lon1) * Math.PI / 180
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2
+  return Math.round(2 * r * Math.asin(Math.sqrt(a)) * 100) / 100
+}
+function refreshDistances() {
+  list.value.forEach(b => { b.distance_km = haversine(pos.value[0], pos.value[1], b.lon, b.lat) })
+  list.value.sort((a, b) => a.distance_km - b.distance_km)
+  if (mapReady.value) updateMeMarker()
+}
+function fmtDist(d) { return d < 1 ? Math.round(d * 1000) + ' m' : d.toFixed(1) + ' km' }
+
+async function loadBranches() {
   try {
-    const cfg = await api.get('/map/config')
-    if (!cfg.key) throw new Error('no key')
-    window._AMapSecurityConfig = { securityJsCode: cfg.security_jscode }
-    if (!window.AMap) {
-      await new Promise((resolve, reject) => {
-        const s = document.createElement('script')
-        s.src = `https://webapi.amap.com/maps?v=2.0&key=${cfg.key}&plugin=AMap.Geolocation`
-        s.onload = resolve
-        s.onerror = () => reject(new Error('高德脚本加载失败'))
-        document.head.appendChild(s)
-      })
-    }
-    const geo = new window.AMap.Geolocation({ enableHighAccuracy: true, timeout: 6000, noIpLocate: 0 })
-    geo.getCurrentPosition((status, result) => {
-      if (status === 'complete') {
-        pos.value = [result.position.lng, result.position.lat]
-        located.value = true
-        toastMsg(`已定位到当前位置（精度 ${Math.round(result.accuracy || 0)}m）`)
-        load()
-      } else {
-        ipFallback()
-      }
-    })
-  } catch {
-    ipFallback()
-  }
+    list.value = await api.get(`/mobile/nearby?lat=${pos.value[1]}&lon=${pos.value[0]}`)
+    refreshDistances()
+    if (mapReady.value) renderMarkers()
+  } catch (e) { toastMsg('网点加载失败：' + e.message) }
 }
 
-// 服务端 IP 定位：免费 IP 库，HTTP 页面也能定位，任何环境都出结果
+// ---------- 定位：高德精确定位 → 浏览器持续定位 → IP 兜底 → 城市中心 ----------
+async function loadAmap(key, code) {
+  if (window.AMap) return
+  window._AMapSecurityConfig = { securityJsCode: code }
+  await new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation`
+    s.onload = resolve; s.onerror = () => reject(new Error('高德脚本加载失败'))
+    document.head.appendChild(s)
+  })
+}
+
+async function locate() {
+  loc.value = { source: '定位中…', accuracy: 0, time: '' }
+  let keyOk = false
+  try {
+    const cfg = await api.get('/map/config')
+    if (cfg.key) { await loadAmap(cfg.key, cfg.security_jscode); keyOk = true }
+  } catch { /* ignore */ }
+
+  if (keyOk) {
+    // 高德定位（HTTPS 下用 GPS / WiFi，PC 会回退 IP）
+    const geo = new window.AMap.Geolocation({ enableHighAccuracy: true, timeout: 8000, noIpLocate: 0 })
+    const ok = await new Promise(resolve => geo.getCurrentPosition((status, res) => {
+      if (status === 'complete' && validCN(res.position.lng, res.position.lat)) {
+        applyPos([res.position.lng, res.position.lat], res.locationType === 'GPS' ? 'GPS 定位' : '网络定位', res.accuracy)
+        resolve(true)
+      } else resolve(false)
+    }))
+    if (ok) { startWatch(); await loadBranches(); return }
+  }
+  await ipFallback()
+}
+
+// 浏览器原生持续定位：位置变化实时更新距离
+function startWatch() {
+  if (!navigator.geolocation) return
+  if (watchId) navigator.geolocation.clearWatch(watchId)
+  watchId = navigator.geolocation.watchPosition(
+    (p) => {
+      const lng = +p.coords.longitude.toFixed(6), lat = +p.coords.latitude.toFixed(6)
+      // 原生定位是 WGS84，高德地图/网点坐标是 GCJ-02，需转换
+      if (!validCN(lng, lat)) return
+      const g = wgs2gcj(lng, lat)
+      applyPos([+g[0].toFixed(6), +g[1].toFixed(6)], 'GPS 实时定位', p.coords.accuracy)
+      refreshDistances()
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 },
+  )
+}
+// WGS84 -> GCJ-02（与 coords.js 同算法）
+function wgs2gcj(lng, lat) {
+  const PI = Math.PI, A = 6378245, EE = 0.00669342162296594323
+  const out = (l, a) => l < 72.004 || l > 137.8347 || a < 0.8293 || a > 55.8271
+  if (out(lng, lat)) return [lng, lat]
+  const tLat = (x, y) => { let r = -100 + 2*x + 3*y + .2*y*y + .1*x*y + .2*Math.sqrt(Math.abs(x)); r += (20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3; r += (20*Math.sin(y*PI)+40*Math.sin(y/3*PI))*2/3; r += (160*Math.sin(y/12*PI)+320*Math.sin(y*PI/30))*2/3; return r }
+  const tLng = (x, y) => { let r = 300 + x + 2*y + .1*x*x + .1*x*y + .1*Math.sqrt(Math.abs(x)); r += (20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3; r += (20*Math.sin(x*PI)+40*Math.sin(x/3*PI))*2/3; r += (150*Math.sin(x/12*PI)+300*Math.sin(x/30*PI))*2/3; return r }
+  let dLat = tLat(lng-105, lat-35), dLng = tLng(lng-105, lat-35)
+  const rl = lat/180*PI; let m = Math.sin(rl); m = 1 - EE*m*m; const s = Math.sqrt(m)
+  dLat = (dLat*180)/((A*(1-EE))/(m*s)*PI); dLng = (dLng*180)/(A/s*Math.cos(rl)*PI)
+  return [lng+dLng, lat+dLat]
+}
+
+function applyPos([lng, lat], source, accuracy) {
+  pos.value = [lng, lat]
+  city.value = ''
+  loc.value = { source, accuracy: Math.round(accuracy || 0), time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) }
+  if (mapReady.value) { map.setCenter([lng, lat]); updateMeMarker() }
+}
+
 async function ipFallback() {
   try {
     const d = await api.get('/mobile/ip-locate')
-    if (d.ok) {
-      pos.value = [d.lon, d.lat]
+    if (d.ok && validCN(d.lon, d.lat)) {
+      applyPos([d.lon, d.lat], '网络 IP 定位', 0)
       if (d.city) city.value = d.city.replace(/市$/, '')
-      located.value = true
       toastMsg('已按网络定位到 ' + city.value)
-    } else {
-      toastMsg('定位失败，已使用 ' + city.value + ' 市中心')
-    }
-  } catch { toastMsg('定位失败，已使用 ' + city.value + ' 市中心') }
-  load()
+    } else throw new Error('IP 定位不可用')
+  } catch {
+    applyPos(CITIES['杭州'], '默认位置（杭州）', 0)
+    city.value = '杭州'
+    toastMsg('定位失败，已使用默认城市中心，可手动切换')
+  }
+  await loadBranches()
 }
 
-async function pickCity(name) {
+function pickCity(name) {
+  if (watchId) { navigator.geolocation.clearWatch(watchId); watchId = null }
+  applyPos(CITIES[name], '手动选择 ' + name, 0)
   city.value = name
-  pos.value = CITIES[name]
-  await load()
+  loadBranches()
 }
 
-async function load() {
-  loading.value = true
-  try {
-    list.value = await api.get(`/mobile/nearby?lat=${pos.value[1]}&lon=${pos.value[0]}`)
-  } finally { loading.value = false }
+// ---------- 地图 ----------
+function initMap() {
+  if (!window.AMap || map) return
+  map = new window.AMap.Map('branch-map', { center: pos.value, zoom: 13, resizeEnable: true })
+  mapReady.value = true
+  updateMeMarker()
+  renderMarkers()
 }
-onMounted(() => {
-  locate()
-  if (route.query.send) showSend.value = true
-})
+function pin(color, glyph) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="40" viewBox="0 0 30 40"><path d="M15 2C8 2 3 7 3 14c0 9 12 24 12 24s12-15 12-24C27 7 22 2 15 2z" fill="${color}" stroke="#fff" stroke-width="2"/><circle cx="15" cy="14" r="8" fill="#fff"/><text x="15" y="18" font-size="11" text-anchor="middle" fill="${color}">${glyph}</text></svg>`
+  const A = window.AMap
+  return new A.Icon({ size: new A.Size(30, 40), image: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), imageSize: new A.Size(30, 40), anchor: new A.Pixel(15, 40) })
+}
+function updateMeMarker() {
+  if (!mapReady.value) return
+  const A = window.AMap
+  if (meMarker) meMarker.setPosition([pos.value[0], pos.value[1]])
+  else { meMarker = new A.Marker({ position: [pos.value[0], pos.value[1]], icon: pin('#2563eb', '我'), title: '我的位置', zIndex: 999 }); map.add(meMarker) }
+}
+function renderMarkers() {
+  if (!mapReady.value) return
+  const A = window.AMap
+  branchMarkers.forEach(m => map.remove(m)); branchMarkers = []
+  list.value.forEach(b => {
+    const mk = new A.Marker({ position: [b.lon, b.lat], icon: pin('#dc2626', '网'), title: b.name })
+    mk.on('click', () => { active.value = b; map.setCenter([b.lon, b.lat]) })
+    map.add(mk); branchMarkers.push(mk)
+  })
+}
 
-// ---------- 寄快递 ----------
+function navigate(b) {
+  window.location.href = `https://uri.amap.com/navigation?to=${b.lon},${b.lat},${encodeURIComponent(b.name)}&mode=car&coordinate=gaode&callnative=0&src=zhiyun`
+}
+function toastMsg(msg) { toast.value = msg; setTimeout(() => toast.value = '', 2200) }
+
+// ---------- 寄件 ----------
 const showSend = ref(false)
 const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 })
 const sending = ref(false)
-
 async function submitSend() {
   sending.value = true
   try {
     const data = await api.post('/mobile/send', form.value)
-    toastMsg(data.message)
-    showSend.value = false
+    toastMsg(data.message); showSend.value = false
     form.value = { receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 }
   } catch (e) { toastMsg(e.message) } finally { sending.value = false }
 }
 
-function toastMsg(msg) {
-  toast.value = msg
-  setTimeout(() => toast.value = '', 2200)
-}
+onMounted(async () => {
+  await locate()
+  if (window.AMap) initMap()
+  else {
+    const t = setInterval(() => { if (window.AMap) { clearInterval(t); initMap() } }, 300)
+    setTimeout(() => clearInterval(t), 8000)
+  }
+  if (route.query.send) showSend.value = true
+})
+onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) })
 </script>
 
 <template>
   <div class="page">
     <div class="hero">
       <h1>附近网点</h1>
-      <p>就近取件 / 寄快递，步行几分钟就到</p>
+      <p>实时定位 · 就近取件 / 寄快递</p>
+    </div>
+
+    <!-- 实时定位状态 -->
+    <div class="card loc-card">
+      <div class="loc-row">
+        <span class="loc-icon">📍</span>
+        <div class="loc-info">
+          <b>{{ loc.source }}</b>
+          <div class="muted">{{ loc.time ? `更新于 ${loc.time}` : '正在获取位置…' }}{{ loc.accuracy ? ` · 精度约 ${loc.accuracy} m` : '' }}</div>
+        </div>
+        <button class="reloc" @click="locate">刷新定位</button>
+      </div>
+      <div class="coords">经度 {{ pos[0].toFixed(5) }}　纬度 {{ pos[1].toFixed(5) }}</div>
       <div class="city-row">
-        <span v-for="(c, name) in CITIES" :key="name" :class="{ on: city === name }" @click="pickCity(name)">{{ name }}</span>
-        <button class="reloc" @click="locate">📍 重新定位</button>
+        <span class="city-tag" v-for="(c, name) in CITIES" :key="name" :class="{ on: city === name }" @click="pickCity(name)">{{ name }}</span>
       </div>
     </div>
 
-    <button class="primary" style="margin-bottom:12px" @click="showSend = true">📤 我要寄件</button>
+    <!-- 地图 -->
+    <div class="card map-card">
+      <div id="branch-map" class="map"></div>
+      <div class="map-tip">🔵 我的位置　🔴 网点　点红点查看详情</div>
+    </div>
 
-    <div v-if="loading" class="empty">定位中…</div>
-    <div v-for="b in list" :key="b.id" class="card">
+    <button class="primary send-btn" @click="showSend = true">📤 我要寄件</button>
+
+    <!-- 网点列表 -->
+    <div class="sec">附近网点（按距离排序 · 实时更新）</div>
+    <div v-if="!list.length" class="empty">网点加载中…</div>
+    <div v-for="b in list" :key="b.id" class="card" :class="{ active: active?.id === b.id }" @click="active = b">
       <div class="b-head">
         <b>{{ b.name }}</b>
-        <span class="dist">{{ b.distance_km }} km</span>
+        <span class="dist">{{ fmtDist(b.distance_km) }}</span>
       </div>
       <div class="muted">{{ b.city }} · {{ b.address }}</div>
       <div class="muted">☎ {{ b.phone || '—' }} · 编码 {{ b.code }}</div>
+      <div class="b-acts" v-if="active?.id === b.id">
+        <a v-if="b.phone" class="mini-btn" :href="'tel:' + b.phone">📞 拨打电话</a>
+        <button class="mini-btn primary-mini" @click.stop="navigate(b)">🧭 导航前往</button>
+      </div>
     </div>
 
     <!-- 寄件表单 -->
@@ -142,11 +264,27 @@ function toastMsg(msg) {
 </template>
 
 <style scoped>
-.city-row { display: flex; gap: 8px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
-.city-row span { padding: 4px 14px; border-radius: 999px; background: rgba(255,255,255,.2); font-size: 13px; }
-.city-row span.on { background: #fff; color: #2563eb; font-weight: 600; }
-.reloc { margin-left: auto; background: rgba(255,255,255,.2); color: #fff; border-radius: 999px; padding: 4px 12px; font-size: 12px; }
+.loc-card { background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; }
+.loc-card .muted { color: rgba(255,255,255,.8); }
+.loc-row { display: flex; align-items: center; gap: 10px; }
+.loc-icon { font-size: 22px; }
+.loc-info { flex: 1; }
+.loc-info .muted { font-size: 11px; }
+.reloc { background: rgba(255,255,255,.2); color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 12px; }
+.coords { font-size: 11px; opacity: .85; margin-top: 8px; }
+.city-row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.city-tag { padding: 3px 12px; border-radius: 999px; background: rgba(255,255,255,.2); font-size: 12px; }
+.city-tag.on { background: #fff; color: #2563eb; font-weight: 600; }
+.map-card { padding: 8px; }
+.map { width: 100%; height: 300px; border-radius: 10px; }
+.map-tip { font-size: 11px; color: #9ca3af; text-align: center; padding-top: 6px; }
+.send-btn { margin: 4px 0 12px; }
+.sec { font-size: 13px; font-weight: 600; color: #374151; margin: 4px 0 8px; }
 .b-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
-.dist { color: #2563eb; font-size: 13px; font-weight: 600; }
+.dist { color: #2563eb; font-size: 14px; font-weight: 700; }
+.card.active { border: 1px solid #2563eb; }
+.b-acts { display: flex; gap: 8px; margin-top: 10px; }
+.mini-btn { flex: 1; text-align: center; padding: 8px; font-size: 12px; border-radius: 8px; background: #f3f4f6; color: #374151; }
+.primary-mini { background: #2563eb; color: #fff; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; margin-top: 10px; }
 </style>
