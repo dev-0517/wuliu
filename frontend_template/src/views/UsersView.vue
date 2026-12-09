@@ -65,7 +65,7 @@ async function toggle(u) {
   try {
     const r = await api.put(`/auth/admin/users/${u.id}`, { active: u.active ? 0 : 1 })
     if (detail.value?.id === u.id) Object.assign(detail.value, r)
-    msg(u.active ? '已禁止该用户登录' : '已恢复使用该账号'); await load()
+    msg(u.active ? '已加入黑名单，无法登录' : '已移出黑名单，恢复使用'); await load()
   } catch (e) { error.value = e.message }
 }
 
@@ -88,7 +88,7 @@ onMounted(load)
       <span class="muted" style="font-size: 13px">共 {{ items.length }} 个用户 · 启用管理员 {{ adminCount }} · 点击任意行查看注册详情</span>
     </div>
 
-    <p v-if="!isAdmin" class="err" style="margin: 0 0 12px">当前为操作员账号：可查看用户列表；新增 / 编辑 / 禁止使用 / 重置密码需管理员账号登录。</p>
+    <p v-if="!isAdmin" class="err" style="margin: 0 0 12px">当前为操作员账号：可查看用户列表；新增 / 编辑 / 加入黑名单 / 重置密码需管理员账号登录。</p>
 
     <div v-if="isAdmin" class="panel">
       <div class="page-head"><h3>新增账号</h3></div>
@@ -106,15 +106,21 @@ onMounted(load)
     <div class="panel" style="margin-top: 12px; padding: 0; overflow: hidden">
       <div class="list-toolbar"><input v-model="keyword" placeholder="搜索账号 / 昵称 / 绑定手机号" class="grow" /></div>
       <table class="user-table">
-        <thead><tr><th>用户</th><th>账号</th><th>角色</th><th>状态</th><th>绑定手机</th><th>注册时间</th><th></th></tr></thead>
+        <thead><tr><th>用户</th><th>账号</th><th>角色</th><th>状态</th><th>绑定手机</th><th>注册时间</th><th>操作</th><th></th></tr></thead>
         <tbody>
           <tr v-for="u in filtered" :key="u.id" @click="openDetail(u)" :class="{ disabled: !u.active }">
             <td><span class="avatar sm" :style="{ background: u.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">{{ (u.display_name || u.username)[0] }}</span>{{ u.display_name || '—' }}</td>
             <td class="mono">{{ u.username }}</td>
             <td>{{ u.role === 'admin' ? '管理员' : '操作员' }}</td>
-            <td><span class="pill" :class="u.active ? 'on' : 'off'">{{ u.active ? '启用' : '已禁止' }}</span></td>
+            <td><span class="pill" :class="u.active ? 'on' : 'off'">{{ u.active ? '启用' : '黑名单' }}</span></td>
             <td>{{ u.bound_phone || '—' }}</td>
             <td>{{ u.created_at || '—' }}</td>
+            <td class="ops">
+              <button v-if="isAdmin" class="mini" :class="u.active ? 'danger' : 'restore'" @click.stop="toggle(u)">
+                {{ u.active ? '加入黑名单' : '恢复使用' }}
+              </button>
+              <span v-else class="muted">—</span>
+            </td>
             <td class="arrow">›</td>
           </tr>
         </tbody>
@@ -133,14 +139,14 @@ onMounted(load)
           <div class="detail-user">
             <span class="avatar" :style="{ background: detail.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">{{ (detail.display_name || detail.username)[0] }}</span>
             <div><b>{{ detail.display_name || detail.username }}</b><div class="muted">账号 {{ detail.username }} · ID {{ detail.id }}</div></div>
-            <span class="pill" :class="detail.active ? 'on' : 'off'">{{ detail.active ? '启用中' : '已禁止使用' }}</span>
+            <span class="pill" :class="detail.active ? 'on' : 'off'">{{ detail.active ? '启用中' : '黑名单中' }}</span>
           </div>
 
           <template v-if="editing">
             <div class="field"><label>昵称</label><input v-model="editForm.display_name" /></div>
             <div class="field"><label>绑定手机</label><input v-model="editForm.bound_phone" /></div>
             <div class="field"><label>角色</label><select v-model="editForm.role"><option value="operator">操作员</option><option value="admin">管理员</option></select></div>
-            <div class="field"><label>状态</label><select v-model.number="editForm.active"><option :value="1">启用</option><option :value="0">禁止使用</option></select></div>
+              <div class="field"><label>状态</label><select v-model.number="editForm.active"><option :value="1">启用</option><option :value="0">黑名单</option></select></div>
             <div class="dialog-acts"><button class="primary" @click="saveEdit">保存</button><button @click="editing = false">取消</button></div>
           </template>
           <template v-else-if="resetFor">
@@ -152,7 +158,7 @@ onMounted(load)
               <div><span class="k">账号</span><span>{{ detail.username }}</span></div>
               <div><span class="k">角色</span><span>{{ detail.role === 'admin' ? '管理员' : '操作员' }}</span></div>
               <div><span class="k">注册时间</span><span>{{ detail.created_at || '—' }}</span></div>
-              <div><span class="k">账号状态</span><span>{{ detail.active ? '正常使用' : '已禁止使用' }}</span></div>
+              <div><span class="k">账号状态</span><span>{{ detail.active ? '正常使用' : '已加入黑名单' }}</span></div>
               <div><span class="k">绑定手机</span><span>{{ detail.bound_phone || '—' }}</span></div>
               <div><span class="k">绑定微信</span><span>{{ detail.bound_wechat || '—' }}</span></div>
               <div><span class="k">绑定 QQ</span><span>{{ detail.bound_qq || '—' }}</span></div>
@@ -161,7 +167,7 @@ onMounted(load)
             <div v-if="isAdmin" class="dialog-acts">
               <button @click="editing = true">编辑资料</button>
               <button @click="resetFor = true">重置密码</button>
-              <button class="danger" @click="toggle(detail)">{{ detail.active ? '禁止使用' : '恢复使用' }}</button>
+              <button class="danger" @click="toggle(detail)">{{ detail.active ? '加入黑名单' : '恢复使用' }}</button>
             </div>
           </template>
         </div>
@@ -181,6 +187,12 @@ onMounted(load)
 .user-table tbody tr:hover { background: var(--accent-tint); }
 .user-table tbody tr.disabled { opacity: .6; }
 .user-table td.arrow { color: var(--muted); font-size: 18px; text-align: right; }
+.user-table td.ops { white-space: nowrap; }
+.mini { padding: 4px 10px; font-size: 12px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
+.mini.danger { color: var(--danger); border-color: #fecaca; background: #fff; }
+.mini.danger:hover { background: #fef2f2; }
+.mini.restore { color: var(--ok); border-color: #bbf7d0; background: #fff; }
+.mini.restore:hover { background: #f0fdf4; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .avatar.sm { width: 26px; height: 26px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; margin-right: 8px; vertical-align: middle; }
 .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; }
