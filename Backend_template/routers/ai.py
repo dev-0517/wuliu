@@ -29,14 +29,35 @@ def _overview(db: Session) -> str:
     by_status = dict(db.execute(select(Order.status, func.count()).group_by(Order.status)).all())
     total = sum(by_status.values())
     weight = db.scalar(select(func.coalesce(func.sum(Order.weight_kg), 0.0))) or 0
-    vehicles = dict(db.execute(select(Vehicle.status, func.count()).group_by(Vehicle.status)).all())
-    drivers = dict(db.execute(select(Driver.status, func.count()).group_by(Driver.status)).all())
+    vehicle_status = dict(db.execute(select(Vehicle.status, func.count()).group_by(Vehicle.status)).all())
+    driver_status = dict(db.execute(select(Driver.status, func.count()).group_by(Driver.status)).all())
     branches = [name for (name,) in db.execute(select(Branch.name)).all()]
+
+    # 近期具体记录只给非敏感字段，保证 AI 能报单号/状态，又不泄露他人电话地址
+    recent_orders = db.scalars(
+        select(Order).order_by(Order.created_at.desc()).limit(10)
+    ).all()
+    order_rows = [{
+        "单号": o.order_no, "货物": o.goods, "状态": o.status,
+        "重量kg": float(o.weight_kg or 0),
+        "创建时间": o.created_at.strftime("%m-%d %H:%M") if o.created_at else "",
+    } for o in recent_orders]
+
+    vehicle_rows = [{
+        "车牌": v.plate, "车型": v.model, "状态": v.status,
+    } for v in db.scalars(select(Vehicle).order_by(Vehicle.id).limit(10)).all()]
+    driver_rows = [{
+        "姓名": d.name, "状态": d.status,
+    } for d in db.scalars(select(Driver).order_by(Driver.id).limit(10)).all()]
+
     return json.dumps({
         "总运单": total, "各状态运单": by_status, "运输总量kg": round(float(weight), 1),
         "网点": branches,
-        "车辆状态分布": vehicles,
-        "司机状态分布": drivers,
+        "车辆状态分布": vehicle_status,
+        "司机状态分布": driver_status,
+        "近期运单": order_rows,
+        "车辆清单": vehicle_rows,
+        "司机清单": driver_rows,
     }, ensure_ascii=False)
 
 
@@ -77,7 +98,9 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
         "不要编造数据；数据里没有的内容可以按常识推断并说明。"
         "当用户问的是其他领域的问题（学习、生活、编程、闲聊等）时，像普通 AI 助手一样正常回答，"
         "不要强行扯到物流或本平台，也不要说自己是物流专用助手。"
-        "注意区分：下面的「系统实时数据」是平台整体情况，「当前用户数据」只属于提问的这个人，不要混为一谈。"
+        "注意区分：下面的「系统实时数据」是平台汇总和近期运单/车辆/司机清单（不含电话地址），「当前用户数据」只属于提问的这个人，不要混为一谈。"
+        "用户问「我的快递/我的订单」时只能依据当前用户数据回答；平台近期运单不属于该用户，不能说成他的订单。"
+        "用户问平台运营、异常运单、运力情况时，要依据系统实时数据回答，可以说查到了后台实时数据。"
         "排版要求：用 Markdown，可用 ### 小标题、**加粗**、- 列表和 | 表格 | 让回答清晰易读，"
         "不要输出代码块。\n\n"
         "系统实时数据：" + _overview(db) + "\n\n当前用户数据：" + _user_overview(db, user)

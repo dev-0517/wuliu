@@ -40,6 +40,7 @@ const suggestions = [
   '目前有多少运单在运输中？',
   '车辆和司机的使用情况如何？',
   '有哪些异常运单需要处理？',
+  '我的快递和支付记录有哪些？',
   '给我一份今日运营简报',
 ]
 
@@ -129,7 +130,7 @@ async function ask(q) {
       <div class="hero-ico">✦</div>
       <div class="hero-text">
         <h1>AI 智能助手</h1>
-        <p>运单 · 车辆 · 司机 · 网点，一句话就能问</p>
+        <p>平台实时数据 + 我的快递，一句话就能问</p>
         <div class="memory-bar">
           <span>记忆已开启 · 已保存 {{ messages.length }} 条对话</span>
           <button v-if="messages.length" @click="clearHistory">清空</button>
@@ -140,7 +141,8 @@ async function ask(q) {
     <div ref="listEl" class="chat-list">
       <div v-if="!messages.length" class="welcome">
         <div class="hello">你好，我是物流 AI 助手 👋</div>
-        <div class="sub">试试下面这些问题，或直接输入你想了解的内容</div>
+        <div class="sub">可问平台实时概况，也可问你自己的快递和支付记录</div>
+        <div class="scope-note">平台数据为汇总和近期记录；个人数据仅显示当前登录账号的订单</div>
         <div class="chips">
           <button v-for="s in suggestions" :key="s" class="chip" @click="ask(s)">{{ s }}</button>
         </div>
@@ -209,7 +211,8 @@ async function ask(q) {
 }
 .welcome { text-align: center; padding: 26px 4px 12px; }
 .hello { font-size: 16px; font-weight: 700; color: #1f2937; }
-.sub { color: #94a3b8; font-size: 12px; margin: 8px 0 18px; }
+.sub { color: #94a3b8; font-size: 12px; margin: 8px 0 6px; }
+.scope-note { color: #b0b7c3; font-size: 11px; line-height: 1.6; margin: 0 0 14px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .chip {
   border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px;
