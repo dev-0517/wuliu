@@ -146,6 +146,7 @@ class TrackOut(ORMModel):
 
 class OrderDetail(OrderOut):
     tracks: list[TrackOut] = []
+    contact_phone: str = ""
 
 
 class StatusIn(BaseModel):

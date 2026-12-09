@@ -107,6 +107,8 @@ class Product(Base):
     stock: Mapped[int] = mapped_column(Integer, default=999)
     image: Mapped[str] = mapped_column(String(300), default="")        # 商品真实图片 URL
     detail: Mapped[str] = mapped_column(Text, default="")              # 商品详细介绍
+    banners: Mapped[str] = mapped_column(Text, default="")             # 轮播图 URL，JSON 数组字符串
+    active: Mapped[int] = mapped_column(Integer, default=1)            # 1=上架，0=下架
 
 
 class Payment(Base):

@@ -91,6 +91,9 @@ async function cancelOrder() {
           <div>货物：{{ order.goods }}（{{ order.weight_kg }}kg）</div>
           <div>寄件：{{ order.sender_address }}</div>
           <div>收件：{{ order.receiver_address }}</div>
+          <div v-if="order.contact_phone" class="phone-line">
+            联系电话：<a :href="`tel:${order.contact_phone}`" class="tel">{{ order.contact_phone }} 📞 点击拨打</a>
+          </div>
         </div>
         <button v-if="['picked', 'transit'].includes(order.status)" class="map-btn" @click="router.push(`/order/${order.id}/map`)">🗺️ 查看实时路况</button>
         <button v-if="order.status === 'pending'" class="cancel-btn" @click="cancelOrder">取消订单</button>
@@ -143,6 +146,8 @@ async function cancelOrder() {
 .step .lb { font-size: 11px; color: #9ca3af; }
 .step.done .lb { color: #2563eb; }
 .meta { font-size: 13px; color: #4b5563; line-height: 1.9; }
+.phone-line { margin-top: 4px; }
+.tel { color: #2563eb; font-weight: 700; text-decoration: none; }
 .tl { margin-top: 10px; }
 .tl-item { position: relative; padding: 0 0 16px 18px; border-left: 2px solid #e5e7eb; }
 .tl-item:last-child { border-left-color: transparent; padding-bottom: 0; }

@@ -31,6 +31,7 @@ onMounted(async () => {
           <div class="no">{{ o.order_no }} · {{ o.role }}</div>
           <div class="goods">{{ o.goods }}</div>
           <div class="muted">{{ o.created_at }} · {{ o.weight_kg }}kg</div>
+          <a v-if="o.contact_phone" class="tel" :href="`tel:${o.contact_phone}`" @click.stop>📞 {{ o.contact_phone }}</a>
         </div>
         <span class="badge" :class="o.status">{{ o.status_label }}</span>
       </div>
@@ -41,4 +42,5 @@ onMounted(async () => {
 <style scoped>
 .sec-head { display: flex; justify-content: space-between; align-items: center; margin: 4px 2px 10px; }
 .sec-head b { font-size: 15px; }
+.tel { display: inline-block; margin-top: 4px; color: #2563eb; font-size: 12px; font-weight: 600; text-decoration: none; }
 </style>

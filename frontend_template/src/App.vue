@@ -35,7 +35,8 @@ const menus = [
   { name: 'payments', label: '支付审核', path: '/payments' },
   { name: 'vehicles', label: '车辆管理', path: '/vehicles' },
   { name: 'drivers', label: '司机管理', path: '/drivers' },
-  { name: 'branches', label: '网点管理', path: '/branches' }
+  { name: 'branches', label: '网点管理', path: '/branches' },
+  { name: 'products', label: '商品管理', path: '/products' }
 ]
 
 function logout() {

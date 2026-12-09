@@ -42,13 +42,24 @@ const address = ref(localStorage.getItem('wuliu_address') || '')
 // 商品详情弹窗
 const detail = ref(null)
 const detailStats = ref(null)
+const bannerIdx = ref(0)
 const reviewRating = ref(5)
 const reviewContent = ref('')
 const reviewOrderId = ref(null)
 async function openDetail(p) {
   detail.value = p
+  bannerIdx.value = 0
   detailStats.value = null
   try { detailStats.value = await api.get(`/mobile/products/${p.id}/stats`) } catch { /* 忽略 */ }
+}
+// 轮播图：后台上传的图优先，没有则回退到商品主图
+const detailBanners = computed(() => {
+  const list = detail.value?.banners || []
+  return list.length ? list : (detail.value?.image ? [detail.value.image] : [])
+})
+function switchBanner(i) {
+  const n = detailBanners.value.length
+  bannerIdx.value = ((i % n) + n) % n
 }
 const reviewableOrders = computed(() => myOrders.value.filter(o =>
   o.product_id === detail.value?.id &&
@@ -253,7 +264,14 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
     <!-- 商品详情弹窗 -->
     <div v-if="detail" class="mask" @click.self="detail = null">
       <div class="sheet detail">
-        <img v-if="detail.image" class="d-img" :src="detail.image" :alt="detail.name" />
+        <!-- 轮播图：后台上传，APP 只读展示 -->
+        <div v-if="detailBanners.length" class="d-banner">
+          <img class="d-img" :src="detailBanners[bannerIdx]" :alt="detail.name" />
+          <div v-if="detailBanners.length > 1" class="d-dots">
+            <span v-for="(u, i) in detailBanners" :key="i"
+                  :class="{ on: i === bannerIdx }" @click="switchBanner(i)"></span>
+          </div>
+        </div>
         <div v-else class="d-img d-emoji" :style="{ background: detail.color }">{{ detail.emoji }}</div>
         <div class="d-head">
           <b class="d-name">{{ detail.name }}</b>
@@ -396,9 +414,13 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .detail { text-align: center; }
 .d-img {
   width: 100%; aspect-ratio: 1/1; object-fit: cover;
-  border-radius: 12px; margin-bottom: 12px; background: #f3f4f6;
+  border-radius: 12px; background: #f3f4f6;
 }
-.d-emoji { display: flex; align-items: center; justify-content: center; font-size: 64px; }
+.d-banner { position: relative; margin-bottom: 12px; }
+.d-dots { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+.d-dots span { width: 7px; height: 7px; border-radius: 50%; background: #d1d5db; cursor: pointer; }
+.d-dots span.on { background: #2563eb; width: 16px; border-radius: 4px; }
+.d-emoji { display: flex; align-items: center; justify-content: center; font-size: 64px; margin-bottom: 12px; }
 .d-head { display: flex; justify-content: space-between; align-items: center; text-align: left; }
 .d-name { font-size: 16px; }
 .d-price { font-size: 20px; }

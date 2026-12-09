@@ -1,3 +1,6 @@
+import json
+import uuid
+from pathlib import Path
 import alipay_sandbox as ali
 import math
 import random
@@ -6,7 +9,7 @@ import time
 from datetime import datetime
 from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -15,9 +18,16 @@ from db import bj_now, get_db
 from models import Branch, Driver, Order, Payment, Product, Track, User, Vehicle
 from routers.orders import next_order_no
 from schemas import OrderDetail, TrackOut
-from security import current_user
+from security import current_user, require_admin
 
 router = APIRouter(prefix="/mobile", tags=["用户端APP"])
+
+# 商城订单对外展示的联系电话（演示统一号码，后台可在 .env 覆盖）
+CONTACT_PHONE = "18135723304"
+# 后台上传的商品图片/轮播图目录
+ADMIN_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "static" / "uploads" / "admin"
+ADMIN_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"}
 
 CITY_COORDS = {
     "杭州": (120.15, 30.28),
@@ -123,13 +133,111 @@ def _create_order(db: Session, **kw) -> Order:
 
 
 # ---------- 商城 ----------
+def _banners(p: Product) -> list[str]:
+    """轮播图 URL 列表：兼容 JSON 数组与旧的换行分隔写法。"""
+    raw = getattr(p, "banners", "") or ""
+    if not raw:
+        return []
+    if raw.strip().startswith("["):
+        try:
+            return [u for u in json.loads(raw) if u]
+        except Exception:
+            return []
+    return [u.strip() for u in raw.splitlines() if u.strip()]
+
+
+def _product_out(p: Product) -> dict:
+    return {"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
+            "price": float(p.price), "color": p.color, "stock": p.stock,
+            "image": p.image, "detail": p.detail, "banners": _banners(p)}
+
+
 @router.get("/products")
 def products(db: Session = Depends(get_db)):
+    """APP 只读：仅返回后台上架的商品。"""
     ensure_products(db)
-    rows = db.scalars(select(Product).order_by(Product.id)).all()
-    return [{"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
-             "price": float(p.price), "color": p.color, "stock": p.stock,
-             "image": p.image, "detail": p.detail} for p in rows]
+    rows = db.scalars(select(Product).where(getattr(Product, "active", 1) == 1).order_by(Product.id)).all()
+    return [_product_out(p) for p in rows]
+
+
+# ---------- 后台商品管理（仅管理员可写，APP 无写入口） ----------
+@router.get("/admin/products")
+def admin_products(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    ensure_products(db)
+    return [_product_out(p) for p in db.scalars(select(Product).order_by(Product.id.desc())).all()]
+
+
+@router.post("/admin/products/upload")
+async def admin_product_upload(file: UploadFile = File(...), _: User = Depends(require_admin)):
+    """后台上传商品主图 / 轮播图，返回 /static/uploads/admin/xxx 的可访问 URL。"""
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in IMAGE_EXTS:
+        raise HTTPException(400, f"图片类型不支持：{ext or '无扩展名'}")
+    data = await file.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(400, "图片不能超过 10MB")
+    name = f"{uuid.uuid4().hex}{ext}"
+    (ADMIN_UPLOAD_DIR / name).write_bytes(data)
+    return {"ok": True, "url": f"/static/uploads/admin/{name}"}
+
+
+@router.post("/admin/products")
+def admin_product_create(payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """后台新增商品，APP 列表会立即读取到。"""
+    name = str(payload.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "商品名称必填")
+    banners = payload.get("banners") or []
+    if isinstance(banners, str):
+        banners = [u.strip() for u in banners.splitlines() if u.strip()]
+    if not isinstance(banners, list):
+        banners = []
+    p = Product(
+        name=name[:80],
+        emoji=str(payload.get("emoji") or "📦")[:10],
+        desc=str(payload.get("desc") or "")[:200],
+        price=float(payload.get("price") or 0),
+        color=str(payload.get("color") or "#e0f2fe")[:20],
+        stock=int(payload.get("stock") or 999),
+        image=str(payload.get("image") or "")[:300],
+        detail=str(payload.get("detail") or ""),
+        banners=json.dumps([str(u) for u in banners if u], ensure_ascii=False),
+        active=int(payload.get("active", 1)),
+    )
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return _product_out(p)
+
+
+@router.put("/admin/products/{pid}")
+def admin_product_update(pid: int, payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    p = db.get(Product, pid)
+    if not p:
+        raise HTTPException(404, "商品不存在")
+    for key in ("name", "emoji", "desc", "price", "color", "stock", "image", "detail", "active"):
+        if key in payload:
+            setattr(p, key, payload[key])
+    if "banners" in payload:
+        b = payload["banners"]
+        if isinstance(b, str):
+            b = [u.strip() for u in b.splitlines() if u.strip()]
+        p.banners = json.dumps([str(u) for u in (b or []) if u], ensure_ascii=False)
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    return _product_out(p)
+
+
+@router.delete("/admin/products/{pid}")
+def admin_product_delete(pid: int, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """下架商品（保留数据，APP 不再展示）。"""
+    p = db.get(Product, pid)
+    if not p:
+        raise HTTPException(404, "商品不存在")
+    p.active = 0
+    db.commit()
+    return {"ok": True, "message": "已下架"}
 
 
 @router.post("/buy/{pid}")
@@ -202,6 +310,7 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
             "driver_id": o.driver_id,
             "amount": float(prod.price) if prod else 0.0,
             "expire_in": expire_in,
+            "contact_phone": CONTACT_PHONE,
             "created_at": o.created_at.strftime("%m-%d %H:%M"),
         })
     if expired:
@@ -211,7 +320,10 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 @router.get("/my-orders/{oid}", response_model=OrderDetail)
 def my_order_detail(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    return _own_order(db, oid, user)
+    order = _own_order(db, oid, user)
+    data = OrderDetail.model_validate(order)
+    data.contact_phone = CONTACT_PHONE
+    return data
 
 
 @router.get("/my-orders/{oid}/tracks", response_model=list[TrackOut])

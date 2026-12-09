@@ -17,6 +17,8 @@ NEW_COLUMNS = {
     "products": {
         "image": "VARCHAR(300)",
         "detail": "TEXT",
+        "banners": "TEXT",
+        "active": "INT DEFAULT 1",
     },
 }
 
