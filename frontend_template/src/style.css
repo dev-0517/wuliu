@@ -82,6 +82,40 @@ a { color: inherit; text-decoration: none; }
 }
 .sidebar nav a.active .ico { opacity: 1; }
 
+.sidebar nav .group-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 14px;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.sidebar nav .group-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.sidebar nav .group-btn.active { background: rgba(255, 255, 255, .10); color: #fff; font-weight: 600; }
+.sidebar nav .group-btn .arrow { margin-left: auto; opacity: .7; font-size: 12px; }
+.sidebar nav .submenu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 18px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, .14);
+}
+.sidebar nav .submenu a { padding: 7px 10px; font-size: 13px; color: #a9b6c8; }
+.sidebar nav .submenu a.active {
+  background: var(--accent);
+  color: #fff;
+  box-shadow: none;
+}
+.sidebar nav .submenu a.active .ico { opacity: 1; }
+
 .main { flex: 1; min-width: 0; }
 
 .topbar {
