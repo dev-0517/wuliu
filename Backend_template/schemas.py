@@ -21,6 +21,12 @@ class UserOut(ORMModel):
     id: int
     username: str
     role: str
+    display_name: str | None = None
+    avatar: str | None = None
+    account_type: str | None = None
+    bound_phone: str | None = None
+    bound_wechat: str | None = None
+    bound_qq: str | None = None
 
 
 class TokenOut(BaseModel):

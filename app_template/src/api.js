@@ -13,10 +13,13 @@ api.interceptors.response.use(
   (err) => {
     const status = err.response?.status
     const detail = err.response?.data?.detail
-    if (status === 401) {
+    const banned = status === 403 && /停用|黑名单/.test(detail || '')
+    if (status === 401 || banned) {
+      // 401 未登录 / 账号被停用或加入黑名单：清除登录态并退出
       localStorage.removeItem('app_token')
       localStorage.removeItem('app_user')
       location.hash = '#/login'
+      if (banned) alert(detail)
     }
     return Promise.reject(new Error(detail || err.message || '请求失败'))
   }

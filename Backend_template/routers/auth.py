@@ -89,6 +89,8 @@ def phone_login(payload: PhoneLoginIn, db: Session = Depends(get_db)):
         raise HTTPException(401, "验证码错误或已过期")
     _sms_codes.pop(payload.phone, None)
     user = db.scalar(select(User).where(User.username == payload.phone))
+    if user and getattr(user, "active", 1) == 0:
+        raise HTTPException(403, "该账号已被加入黑名单，无法登录")
     if not user:
         user = User(username=payload.phone, password_hash=hash_password(secrets.token_hex(16)), role="operator",
                     bound_phone=payload.phone)
@@ -132,7 +134,8 @@ def qr_confirm(uuid: str, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(404, "二维码已过期，请刷新")
     # 为本次扫码创建一个临时访客账号
-    user = User(username=f"guest_{uuid[:8]}", password_hash=hash_password(secrets.token_hex(16)), role="operator")
+    user = User(username=f"guest_{uuid[:8]}", password_hash=hash_password(secrets.token_hex(16)), role="operator",
+                account_type="app")
     db.add(user)
     db.commit()
     db.refresh(user)
