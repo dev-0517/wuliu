@@ -1,7 +1,8 @@
 import json
 import os
 import urllib.request
-from datetime import timedelta
+from collections import Counter
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from config import BASE_DIR
 from db import get_db
-from models import Branch, Driver, Order, Payment, User, Vehicle
+from models import Branch, Driver, Order, Payment, Product, Review, User, Vehicle
 from security import current_user
 
 router = APIRouter(prefix="/ai", tags=["AI 助手"])
@@ -26,39 +27,78 @@ class AskIn(BaseModel):
 
 
 def _overview(db: Session) -> str:
-    """把当前运营数据摘要塞给 AI，让它能回答与系统数据相关的问题。"""
-    by_status = dict(db.execute(select(Order.status, func.count()).group_by(Order.status)).all())
-    total = sum(by_status.values())
-    weight = db.scalar(select(func.coalesce(func.sum(Order.weight_kg), 0.0))) or 0
-    vehicle_status = dict(db.execute(select(Vehicle.status, func.count()).group_by(Vehicle.status)).all())
-    driver_status = dict(db.execute(select(Driver.status, func.count()).group_by(Driver.status)).all())
-    branches = [name for (name,) in db.execute(select(Branch.name)).all()]
+    """全站运营数据快照：运单/支付/用户/商品/运力/网点/评价，供 AI 调用分析。"""
+    orders = db.scalars(select(Order)).all()
+    pays = db.scalars(select(Payment)).all()
+    users = db.scalars(select(User)).all()
+    drivers = db.scalars(select(Driver)).all()
+    vehicles = db.scalars(select(Vehicle)).all()
+    products = db.scalars(select(Product)).all()
+    branches = db.scalars(select(Branch)).all()
+    try:
+        reviews = db.scalars(select(Review)).all()
+    except Exception:  # 老库可能没有评价表
+        reviews = []
 
-    # 近期具体记录只给非敏感字段，保证 AI 能报单号/状态，又不泄露他人电话地址
-    recent_orders = db.scalars(
-        select(Order).order_by(Order.created_at.desc()).limit(10)
-    ).all()
-    order_rows = [{
-        "单号": o.order_no, "货物": o.goods, "状态": o.status,
-        "重量kg": float(o.weight_kg or 0),
-        "创建时间": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if o.created_at else "",
-    } for o in recent_orders]
-
-    vehicle_rows = [{
-        "车牌": v.plate, "车型": v.model, "状态": v.status,
-    } for v in db.scalars(select(Vehicle).order_by(Vehicle.id).limit(10)).all()]
-    driver_rows = [{
-        "姓名": d.name, "状态": d.status,
-    } for d in db.scalars(select(Driver).order_by(Driver.id).limit(10)).all()]
+    by_status = dict(Counter(o.status for o in orders))
+    week_ago = datetime.utcnow() - timedelta(days=7)
+    trend = dict(Counter(
+        (o.created_at + timedelta(hours=8)).strftime("%m-%d")
+        for o in orders if o.created_at and o.created_at >= week_ago
+    ))
+    driver_orders = Counter(o.driver_id for o in orders if o.driver_id)
+    vehicle_orders = Counter(o.vehicle_id for o in orders if o.vehicle_id)
+    recent = sorted(orders, key=lambda o: o.created_at or datetime.min, reverse=True)[:10]
 
     return json.dumps({
-        "总运单": total, "各状态运单": by_status, "运输总量kg": round(float(weight), 1),
-        "网点": branches,
-        "车辆状态分布": vehicle_status,
-        "司机状态分布": driver_status,
-        "近期运单": order_rows,
-        "车辆清单": vehicle_rows,
-        "司机清单": driver_rows,
+        "运单": {
+            "总数": len(orders), "状态分布": by_status,
+            "总重量kg": round(sum(float(o.weight_kg or 0) for o in orders), 1),
+            "完成率": round(by_status.get("delivered", 0) / len(orders) * 100, 1) if orders else 0,
+            "取消率": round(by_status.get("cancelled", 0) / len(orders) * 100, 1) if orders else 0,
+            "近7天新增": trend,
+        },
+        "近期运单": [{
+            "单号": o.order_no, "货物": o.goods, "状态": o.status,
+            "重量kg": float(o.weight_kg or 0),
+            "创建时间": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if o.created_at else "",
+        } for o in recent],
+        "异常运单": [{
+            "单号": o.order_no, "状态": o.status, "货物": o.goods,
+        } for o in orders if o.status in ("exception", "cancelled")][:15],
+        "支付": {
+            "总笔数": len(pays),
+            "状态分布": dict(Counter(p.status for p in pays)),
+            "方式分布": dict(Counter(p.method for p in pays)),
+            "审核来源": dict(Counter(getattr(p, "review_source", "manual") or "manual" for p in pays)),
+            "总金额": round(sum(float(p.amount or 0) for p in pays), 2),
+            "已批准金额": round(sum(float(p.amount or 0) for p in pays if p.status == "approved"), 2),
+            "待审核": sum(1 for p in pays if p.status == "paid"),
+            "已验签到账": sum(1 for p in pays if getattr(p, "verified", 0)),
+        },
+        "用户": {
+            "总数": len(users),
+            "APP用户": sum(1 for u in users if (getattr(u, "account_type", "app") or "app") == "app"),
+            "后台账号": sum(1 for u in users if getattr(u, "account_type", "app") == "staff"),
+            "停用": sum(1 for u in users if getattr(u, "active", 1) == 0),
+            "已绑手机号": sum(1 for u in users if getattr(u, "bound_phone", "")),
+        },
+        "商品": {
+            "总数": len(products),
+            "上架": sum(1 for p in products if getattr(p, "active", 1) == 1),
+            "清单": [{"名称": p.name, "售价": float(p.price or 0)} for p in products],
+        },
+        "运力": {
+            "司机总数": len(drivers),
+            "司机状态": dict(Counter(d.status for d in drivers)),
+            "司机接单": [{"姓名": d.name, "接单数": driver_orders.get(d.id, 0)} for d in drivers],
+            "车辆总数": len(vehicles),
+            "车辆状态": dict(Counter(v.status for v in vehicles)),
+            "车辆承运": [{"车牌": v.plate, "承运单": vehicle_orders.get(v.id, 0)} for v in vehicles],
+        },
+        "网点": [b.name for b in branches],
+        "评价": {"总数": len(reviews),
+               "评分分布": dict(Counter(r.rating for r in reviews))},
     }, ensure_ascii=False)
 
 
@@ -124,18 +164,16 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
         return "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"
 
     system = (
-        "你是「智运到家」APP 的 AI 助手，既懂本平台的物流业务，也是通用智能助手。"
-        "用简体中文回答，语气专业友好，回答简洁但有用。"
-        "当用户问题涉及本人快递、订单、账户或平台运营数据时，必须优先依据下面提供的真实数据回答，"
-        "不要编造数据；数据里没有的内容可以按常识推断并说明。"
-        "当用户问的是其他领域的问题（学习、生活、编程、闲聊等）时，像普通 AI 助手一样正常回答，"
-        "不要强行扯到物流或本平台，也不要说自己是物流专用助手。"
-        "注意区分：下面的「系统实时数据」是平台汇总和近期运单/车辆/司机清单（不含电话地址），「当前用户数据」只属于提问的这个人，不要混为一谈。"
-        "当前用户数据里还包含支付明细、待支付订单和最近收货信息，问这些时要依据它们回答。"
-        "用户问「我的快递/我的订单」时只能依据当前用户数据回答；平台近期运单不属于该用户，不能说成他的订单。"
-        "用户问平台运营、异常运单、运力情况时，要依据系统实时数据回答，可以说查到了后台实时数据。"
-        "排版要求：用 Markdown，可用 ### 小标题、**加粗**、- 列表和 | 表格 | 让回答清晰易读，"
-        "不要输出代码块。\n\n"
+        "你是「智运到家」平台的 AI 助手，既懂本平台的物流业务和实时运营数据，也是通用智能助手。"
+        "用简体中文回答，语气专业友好。"
+        "【数据类问题】当用户问平台运营、订单、支付、收入、用户、商品、运力、异常运单、分析或总结时，"
+        "必须依据下面的「系统实时数据」回答，不能编造数字。回答结构：先用一句话给结论，"
+        "再用 2-4 个要点列出关键数字和发现，最后给 1-2 条具体可行的建议；"
+        "数字要准确、有对比时算出比例，发现异常要明确指出。可以说“我查了后台实时数据”。"
+        "【个人问题】用户问「我的快递/我的订单/我的支付/我的收货信息」时，只能依据「当前用户数据」回答，"
+        "不能把平台近期运单说成是他的订单。两组数据不要混用，也不要泄露他人的电话和地址。"
+        "【通用问题】学习、生活、编程、闲聊等问题按普通 AI 助手正常回答，不要强行扯到物流。"
+        "排版用 Markdown：### 小标题、**加粗**、- 列表、| 表格 |，不要输出代码块。\n\n"
         "系统实时数据：" + _overview(db) + "\n\n当前用户数据：" + _user_overview(db, user)
     )
     messages = [{"role": "system", "content": system}]
@@ -148,7 +186,7 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
         "model": MODEL,
         "messages": messages,
         "temperature": 0.7,
-        "max_tokens": 1200,
+        "max_tokens": 1600,
     }).encode()
 
     req = urllib.request.Request(
