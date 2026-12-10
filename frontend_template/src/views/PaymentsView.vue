@@ -17,6 +17,7 @@ const STATUS = {
 
 async function load() {
   try {
+    await api.post('/payments/auto-review', {})   // 新到账且核验无误的自动通过
     rows.value = await api.get('/payments')
     loadError.value = ''
   } catch (e) {
@@ -70,7 +71,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <span class="badge" :class="STATUS[r.status]?.cls">{{ STATUS[r.status]?.label }}</span>
         </div>
         <div>{{ r.goods }}</div>
-        <div class="muted">用户：{{ r.username }} · {{ r.created_at }}</div>
+        <div class="muted">用户：{{ r.username }} · {{ r.created_at }}<span v-if="r.review_source === 'system'" class="auto-tag">系统自动</span></div>
+        <div v-if="r.status === 'paid' && r.review_note" class="review-note">{{ r.review_note }}</div>
         <button class="detail-btn" @click="openDetail(r)">查看订单与下单人 ›</button>
         <div class="pay-foot">
           <span class="method">{{ r.method === 'wechat' ? '💚 微信支付' : '💙 支付宝' }}</span>
@@ -80,7 +82,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <button class="ok" @click="act(r, 'approve')">批准发货</button>
           <button class="no" @click="act(r, 'reject')">驳回</button>
         </div>
-        <div v-else-if="r.reviewed_at" class="muted">处理时间：{{ r.reviewed_at }}</div>
+        <div v-else-if="r.reviewed_at" class="muted">处理时间：{{ r.reviewed_at }} · {{ r.review_source === 'system' ? '系统自动' : '人工处理' }}</div>
       </div>
     </div>
     <div v-if="!rows.length" class="empty">暂无支付记录，用户在 APP 商城付款后会出现在这里</div>
@@ -95,6 +97,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           <div><span class="k">收货地址</span><span>{{ detail.order.receiver_address }}</span></div>
           <div><span class="k">订单状态</span><span>{{ detail.order.status }}</span></div>
           <div><span class="k">支付状态</span><span>{{ STATUS[detail.payment.status]?.label || detail.payment.status }}</span></div>
+          <div><span class="k">审核方式</span><span>{{ detail.payment.review_source === 'system' ? '系统自动审核' : '人工审核' }}</span></div>
+          <div v-if="detail.payment.review_note"><span class="k">核验说明</span><span>{{ detail.payment.review_note }}</span></div>
           <div><span class="k">承运司机</span><span>{{ detail.driver ? `${detail.driver.name}（${detail.driver.phone}）` : '待派单' }}</span></div>
           <div><span class="k">车辆</span><span>{{ detail.vehicle ? detail.vehicle.plate : '待分配' }}</span></div>
         </div>
@@ -124,6 +128,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .empty { color: #9ca3af; text-align: center; padding: 40px 0; }
 .load-error { background: #fee2e2; color: #b91c1c; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; }
 .detail-btn { width: 100%; margin-top: 8px; padding: 6px 0; border-radius: 8px; background: #eff6ff; color: #2563eb; font-size: 13px; }
+.auto-tag { margin-left: 8px; font-size: 11px; color: #64748b; background: #f1f5f9; padding: 1px 6px; border-radius: 999px; }
+.review-note { font-size: 12px; color: #92400e; background: #fffbeb; padding: 5px 8px; border-radius: 6px; margin-top: 8px; }
 .modal-mask { position: fixed; inset: 0; background: rgba(15,23,42,.5); display: flex; align-items: center; justify-content: center; z-index: 100; }
 .modal { width: min(560px, 92vw); background: #fff; border-radius: 14px; padding: 20px; }
 .modal .pay-head { margin-bottom: 14px; }

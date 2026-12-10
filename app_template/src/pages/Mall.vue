@@ -423,7 +423,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 
         <template v-else>
           <h3>🎉 支付记录已提交</h3>
-          <p class="muted">管理员审核通过后货物将立即派发<br/>可在「快递」页查看物流，审核结果见下方支付记录</p>
+          <p class="muted">系统核验到账后自动派发，异常订单由人工核实<br/>可在「快递」页查看物流，审核结果见下方支付记录</p>
           <button class="m-btn" @click="payModal = false">知道了</button>
         </template>
       </div>

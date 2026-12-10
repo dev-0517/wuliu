@@ -128,6 +128,9 @@ class Payment(Base):
     method: Mapped[str] = mapped_column(String(20))             # wechat / alipay
     amount: Mapped[float] = mapped_column(Numeric(10, 2))
     status: Mapped[str] = mapped_column(String(20), default="paid")  # paid=已付款待审核 / approved / rejected
+    verified: Mapped[int] = mapped_column(Integer, default=0)       # 1=支付宝验签到账，可自动审核
+    review_source: Mapped[str] = mapped_column(String(20), default="manual")  # system / manual
+    review_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

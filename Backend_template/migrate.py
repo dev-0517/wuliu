@@ -28,6 +28,11 @@ NEW_COLUMNS = {
         "dest_lng": "DECIMAL(10,6)",
         "dest_lat": "DECIMAL(10,6)",
     },
+    "payments": {
+        "verified": "INT DEFAULT 0",
+        "review_source": "VARCHAR(20) DEFAULT 'manual'",
+        "review_note": "VARCHAR(200)",
+    },
 }
 
 

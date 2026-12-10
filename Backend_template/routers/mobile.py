@@ -516,7 +516,7 @@ def pay(oid: int, payload: dict, user: User = Depends(current_user), db: Session
 
 @router.post("/pay-confirm/{oid}")
 def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """用户声明已付款：此时才生成支付记录，进入「审核中」等待管理员确认到账。"""
+    """用户声明已付款：静态收款码无到账凭证，生成记录后由系统/人工核验。"""
     order = _own_order(db, oid, user)
     method = payload.get("method", "wechat")
     if method not in ("wechat", "alipay"):
@@ -530,7 +530,7 @@ def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db:
     db.commit()
     db.refresh(rec)
     return {"ok": True, "payment_id": rec.id,
-            "message": "支付记录已提交，管理员确认收款后将派发货物"}
+            "message": "支付记录已提交，系统核验到账后自动派发，异常订单由人工核实"}
 
 
 # ---------- 支付宝沙箱支付（完整闭环：跳收银台 → 异步回调记账 → 回跳查询结果） ----------
@@ -553,10 +553,14 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
         return
     amount = params.get("total_amount")
     rec = Payment(order_id=order.id, user_id=owner.id, method="alipay",
-                  amount=float(amount) if amount else _mall_amount(db, order))
+                  amount=float(amount) if amount else _mall_amount(db, order), verified=1)
     db.add(rec)
     db.commit()
     print(f"[alipay] 订单{order_no}支付成功，已生成支付记录 id={rec.id} amount={rec.amount}")
+    # 到账已验签：自动核验通过就直接派发，异常记录留下原因等人工处理
+    from routers.payments import auto_review_one
+    changed, note = auto_review_one(db, rec)
+    print(f"[alipay] 自动审核 id={rec.id} {'通过' if changed else '转人工'}：{note}")
 
 
 @router.get("/alipay/pay/{oid}")
