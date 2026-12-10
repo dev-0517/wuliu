@@ -155,7 +155,7 @@ onMounted(load)
       <button :class="{ on: accountType === 'staff' }" @click="switchType('staff')">后台账号</button>
     </div>
 
-    <p v-if="accountType === 'app'" class="tip">这里管理 APP 注册用户；管理员和操作员账号在「后台账号」中管理。</p>
+    <p v-if="accountType === 'app'" class="tip">这里管理 APP 用户（扫码登录生成的访客账号 guest_… / 手机号注册账号）；管理员和操作员账号在「后台账号」中管理。</p>
     <p v-else-if="!isAdmin" class="tip" style="margin: 0 0 12px">当前为操作员账号：可新增 / 编辑 / 停用 / 黑名单 / 重置密码；修改角色、账号类型等提权操作需管理员账号。</p>
 
     <div class="panel">
@@ -179,7 +179,7 @@ onMounted(load)
       <table class="user-table">
         <thead>
           <tr>
-            <th>用户</th><th>账号</th>
+            <th>昵称</th><th>账号 / 来源</th>
             <th v-if="accountType === 'staff'">角色</th>
             <th>状态</th>
             <th v-if="accountType === 'app'">绑定手机</th>
@@ -192,9 +192,12 @@ onMounted(load)
               <span class="avatar sm" :style="{ background: u.role === 'admin' ? 'var(--primary)' : 'var(--ok)' }">
                 {{ (u.display_name || u.username)[0] }}
               </span>
-              {{ u.display_name || '—' }}
+              {{ u.display_name || '未设置昵称' }}
             </td>
-            <td class="mono">{{ u.username }}</td>
+            <td>
+              <span class="mono">{{ u.username }}</span>
+              <span class="src-tag">{{ u.username.startsWith('guest_') ? '扫码访客' : (/^\d{11}$/.test(u.username) ? '手机号注册' : '') }}</span>
+            </td>
             <td v-if="accountType === 'staff'">{{ u.role === 'admin' ? '管理员' : '操作员' }}</td>
             <td>
               <span class="pill" :class="u.active ? 'on' : 'off'">
@@ -264,7 +267,7 @@ onMounted(load)
 
           <template v-else>
             <div class="info-grid">
-              <div><span class="k">账号</span><span>{{ detail.username }}</span></div>
+              <div><span class="k">账号</span><span>{{ detail.username }} {{ detail.username.startsWith('guest_') ? '（扫码访客）' : (/^\d{11}$/.test(detail.username) ? '（手机号注册）' : '') }}</span></div>
               <div><span class="k">账号类型</span><span>{{ detail.account_type === 'staff' ? '后台账号' : 'APP用户' }}</span></div>
               <div v-if="detail.account_type === 'staff'"><span class="k">角色</span><span>{{ detail.role === 'admin' ? '管理员' : '操作员' }}</span></div>
               <div><span class="k">注册时间</span><span>{{ detail.created_at || '—' }}</span></div>
@@ -315,6 +318,7 @@ onMounted(load)
 .mini.restore { color: var(--ok); border-color: #bbf7d0; background: #fff; }
 .mini.restore:hover { background: #f0fdf4; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.src-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 8px; font-size: 11px; background: var(--accent-soft); color: var(--muted); }
 .avatar.sm { width: 26px; height: 26px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; margin-right: 8px; vertical-align: middle; }
 .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px; }
 .pill.on { background: #e7f7ee; color: var(--ok); }
