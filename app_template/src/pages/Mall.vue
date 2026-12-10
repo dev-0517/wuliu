@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import api from '../api'
+import { geocode } from '../amap'
 
 const products = ref([])
 const toast = ref('')
@@ -39,10 +40,36 @@ const addrModal = ref(false)
 const addrProduct = ref(null)
 const ADDR_KEY = 'wuliu_receiver'
 const receiver = ref({ name: '', phone: '', address: '' })
+const geoStatus = ref('')   // 地址解析提示
+let geoPos = null           // 当前地址解析出的经纬度
 try {
   const saved = JSON.parse(localStorage.getItem(ADDR_KEY) || '{}')
   receiver.value = { name: saved.name || '', phone: saved.phone || '', address: saved.address || '' }
+  if (Number.isFinite(saved.lng) && Number.isFinite(saved.lat)) geoPos = { lng: saved.lng, lat: saved.lat }
 } catch { /* 忽略旧数据格式 */ }
+
+// 地址变化时实时解析定位（带 400ms 防抖），解析结果随地址一起记忆
+watch(() => receiver.value.address, (addr) => {
+  geoPos = null
+  geoStatus.value = ''
+  if (!addr || addr.length < 6) return
+  clearTimeout(geoTimer)
+  geoTimer = setTimeout(async () => {
+    geoStatus.value = '正在定位…'
+    try {
+      const g = await geocode(addr)
+      if (g && receiver.value.address === addr) {
+        geoPos = { lng: g.lng, lat: g.lat }
+        geoStatus.value = '已定位：' + g.address
+      } else {
+        geoStatus.value = '地址未能精确定位，将按城市估算路线'
+      }
+    } catch {
+      geoStatus.value = '地址未能精确定位，将按城市估算路线'
+    }
+  }, 400)
+})
+let geoTimer = null
 
 // 商品详情弹窗
 const detail = ref(null)
@@ -139,7 +166,23 @@ async function submitBuy() {
   if (!info.name) { toastMsg('请填写收货人姓名'); return }
   if (!/^1[3-9]\d{9}$/.test(info.phone)) { toastMsg('请填写正确的11位手机号'); return }
   if (!info.address) { toastMsg('请填写收货地址'); return }
-  localStorage.setItem(ADDR_KEY, JSON.stringify(info))
+  // 提交前再解析一次，确保地址刚改完也能拿到坐标；发货仓坐标同步解析
+  geoStatus.value = '正在定位…'
+  let dest = geoPos
+  let origin = null
+  try {
+    const p0 = addrProduct.value
+    const [d, o] = await Promise.all([
+      geocode(info.address),
+      geocode(p0?.ship_from_address || '浙江省杭州市萧山区物流大道1号'),
+    ])
+    dest = d || dest
+    origin = o
+  } catch { /* 定位失败仍可下单，后端按城市估算 */ }
+  geoStatus.value = ''
+  localStorage.setItem(ADDR_KEY, JSON.stringify({
+    ...info, lng: dest?.lng, lat: dest?.lat,
+  }))
   const p = addrProduct.value
   buying.value = p.id
   addrModal.value = false
@@ -148,6 +191,8 @@ async function submitBuy() {
       receiver_name: info.name,
       receiver_phone: info.phone,
       address: info.address,
+      dest_lng: dest?.lng, dest_lat: dest?.lat,
+      origin_lng: origin?.lng, origin_lat: origin?.lat,
     })
     payProduct.value = p
     payOrder.value = data
@@ -293,6 +338,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <span class="price d-price">¥{{ detail.price }}</span>
         </div>
         <p class="muted d-desc">{{ detail.desc }}</p>
+        <div class="d-ship">📦 发货地：{{ detail.ship_from }} · {{ detail.ship_from_address }}</div>
         <div v-if="detail.detail" class="d-detail">
           <b class="d-sec">商品介绍</b>
           <p v-for="(para, i) in (detail.detail || '').split('\n').filter(x => x.trim())" :key="i" class="d-para">{{ para }}</p>
@@ -347,6 +393,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <textarea v-model="receiver.address" class="addr-input" rows="3"
                     placeholder="请输入详细地址，如：xx省xx市xx区xx路xx号"></textarea>
         </div>
+        <p v-if="geoStatus" class="muted addr-tip geo-tip">{{ geoStatus }}</p>
         <p class="muted addr-tip">信息会同步到后台，货物到达后用于通知收货人</p>
         <button class="m-btn" :disabled="buying !== 0" @click="submitBuy">
           {{ buying !== 0 ? '下单中…' : '确认下单' }}
@@ -455,7 +502,12 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .d-name { font-size: 16px; }
 .d-price { font-size: 20px; }
 .d-desc { text-align: left; margin: 6px 0 10px; }
+.d-ship {
+  text-align: left; font-size: 12px; color: #b45309;
+  background: #fffbeb; border-radius: 6px; padding: 7px 10px; margin-bottom: 12px;
+}
 .d-detail { text-align: left; margin-bottom: 12px; }
+.geo-tip { color: #16a34a !important; }
 .d-sec { display: block; font-size: 14px; margin-bottom: 6px; }
 .d-para { font-size: 13px; color: #4b5563; line-height: 1.8; margin-bottom: 8px; }
 .d-points { display: flex; gap: 8px; margin-bottom: 16px; }

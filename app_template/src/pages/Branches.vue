@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
+import { geocode, loadAmap } from '../amap'
 
 const route = useRoute()
 const router = useRouter()
@@ -122,23 +123,11 @@ function maybeReloadPois() {
 }
 
 // ---------- 定位：高德精确定位 → 浏览器持续定位 → IP 兜底 → 城市中心 ----------
-async function loadAmap(key, code) {
-  if (window.AMap) return
-  window._AMapSecurityConfig = { securityJsCode: code }
-  await new Promise((resolve, reject) => {
-    const s = document.createElement('script')
-    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geolocation,AMap.PlaceSearch,AMap.Geocoder`
-    s.onload = resolve; s.onerror = () => reject(new Error('高德脚本加载失败'))
-    document.head.appendChild(s)
-  })
-}
-
 async function locate() {
   loc.value = { source: '定位中…', accuracy: 0, time: '' }
   let keyOk = false
   try {
-    const cfg = await api.get('/map/config')
-    if (cfg.key) { await loadAmap(cfg.key, cfg.security_jscode); keyOk = true }
+    await loadAmap(); keyOk = true
   } catch { /* ignore */ }
 
   if (keyOk) {
@@ -252,7 +241,24 @@ const sending = ref(false)
 async function submitSend() {
   sending.value = true
   try {
-    const data = await api.post('/mobile/send', form.value)
+    // 发货地=当前定位（逆地理编码出地址），收货地=填写地址（正地理编码出坐标）
+    let senderAddress = '本人寄件（网点自送）'
+    let dest = null
+    try {
+      const A = window.AMap
+      if (A?.Geocoder && validCN(pos.value[0], pos.value[1])) {
+        senderAddress = await new Promise(resolve =>
+          new A.Geocoder().getLocation([pos.value[0], pos.value[1]], (s, r) =>
+            resolve(r?.regeocode?.formattedAddress || senderAddress)))
+      }
+      dest = await geocode(form.value.receiver_address)
+    } catch { /* 定位失败仍可寄件，后端按城市估算 */ }
+    const payload = {
+      ...form.value, sender_address: senderAddress,
+      origin_lng: pos.value[0], origin_lat: pos.value[1],
+      dest_lng: dest?.lng, dest_lat: dest?.lat,
+    }
+    const data = await api.post('/mobile/send', payload)
     toastMsg(data.message); showSend.value = false
     form.value = { receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 }
   } catch (e) { toastMsg(e.message) } finally { sending.value = false }

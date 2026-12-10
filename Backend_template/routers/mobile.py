@@ -24,6 +24,9 @@ router = APIRouter(prefix="/mobile", tags=["用户端APP"])
 
 # 商城订单对外展示的联系电话（演示统一号码，后台可在 .env 覆盖）
 CONTACT_PHONE = "18135723304"
+# 商城发货仓：详情页与地图发货地展示，前端按此地址调高德 Geocoder 取真实坐标
+SHIP_FROM_NAME = "智运商城·杭州前置仓"
+SHIP_FROM_ADDRESS = "浙江省杭州市萧山区物流大道1号"
 # 后台上传的商品图片/轮播图目录
 ADMIN_UPLOAD_DIR = Path(__file__).resolve().parent.parent / "static" / "uploads" / "admin"
 ADMIN_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -150,7 +153,8 @@ def _product_out(p: Product) -> dict:
     return {"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
             "price": float(p.price), "color": p.color, "stock": p.stock,
             "image": p.image, "detail": p.detail, "banners": _banners(p),
-            "active": int(getattr(p, "active", 1) or 0)}
+            "active": int(getattr(p, "active", 1) or 0),
+            "ship_from": SHIP_FROM_NAME, "ship_from_address": SHIP_FROM_ADDRESS}
 
 
 @router.get("/products")
@@ -258,15 +262,24 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
     if not p:
         raise HTTPException(404, "商品不存在")
     first = db.scalar(select(Branch).order_by(Branch.id))
+    # 前端用高德 Geocoder 解析收货地址得到真实坐标（GCJ-02），解析失败时留空由地图回退
+    def coord(key):
+        try:
+            v = float(payload.get(key))
+            return v if -180 <= v <= 180 else None
+        except (TypeError, ValueError):
+            return None
     order = _create_order(
         db,
         sender_name="智慧商城仓库",
         sender_phone="10086",
-        sender_address=first.city + "·商城前置仓" if first else "杭州·商城前置仓",
+        sender_address=SHIP_FROM_NAME + " · " + SHIP_FROM_ADDRESS,
         receiver_name=receiver_name,
         receiver_phone=receiver_phone,
         receiver_address=addr,
         origin_branch_id=first.id if first else None,
+        origin_lng=coord("origin_lng"), origin_lat=coord("origin_lat"),
+        dest_lng=coord("dest_lng"), dest_lat=coord("dest_lat"),
         goods=f"{p.name} ×1",
         weight_kg=round(random.uniform(0.5, 3.0), 2),
         remark=f"商城下单 #{p.id}",
@@ -343,34 +356,31 @@ def my_order_tracks(oid: int, user: User = Depends(current_user), db: Session = 
 
 @router.get("/my-orders/{oid}/map")
 def my_order_map(oid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """我的快递地图数据：起终点坐标、运输进度、司机与轨迹（仅本人可见）。"""
+    """我的快递地图数据：起终点按用户填写地址真实解析的经纬度，按状态与时间推进运输进度。"""
     order = _own_order(db, oid, user)
 
-    def point(branch, fallback: str):
-        # 优先按订单/网点地址文本识别城市，避免历史数据里 branch.city 与地址不一致
-        text = (fallback or "") + (branch.address if branch else "")
+    def point(lng, lat, name, address):
+        if lng is not None and lat is not None:
+            return {"name": name, "address": address, "lng": float(lng), "lat": float(lat), "real": True}
+        # 历史订单没有解析坐标：按地址文本回退到城市中心（仅兼容旧数据）
+        text = address or ""
         city = next((c for c in CITY_COORDS if c in text), None)
-        if not city and branch:
-            city = branch.city
-        if city not in CITY_COORDS:
+        if not city:
             city = "杭州"
         lon, lat = CITY_COORDS[city]
-        if branch:
-            rnd = random.Random(branch.id * 97 + 13)
-            lon = round(lon + rnd.uniform(-0.08, 0.08), 4)
-            lat = round(lat + rnd.uniform(-0.06, 0.06), 4)
-            return {"name": branch.name, "city": city,
-                    "address": branch.address or fallback, "lng": lon, "lat": lat}
-        return {"name": city + "分拨中心", "city": city,
-                "address": fallback, "lng": lon, "lat": lat}
+        return {"name": name, "address": address, "lng": lon, "lat": lat, "real": False}
 
-    origin = point(db.get(Branch, order.origin_branch_id) if order.origin_branch_id else None,
-                   order.sender_address)
-    dest = point(db.get(Branch, order.dest_branch_id) if order.dest_branch_id else None,
-                 order.receiver_address)
+    origin = point(order.origin_lng, order.origin_lat,
+                   order.sender_name or "发货地", order.sender_address)
+    dest = point(order.dest_lng, order.dest_lat,
+                 order.receiver_name or "收货地", order.receiver_address)
 
-    progress = {"pending": 0, "picked": 0.1, "transit": 0.58,
-                "delivered": 1, "exception": 0.58, "cancelled": 0}.get(order.status, 0)
+    # 进度：按状态 + 下单经过时间估算，避免所有运单固定停在同一比例
+    progress = {"pending": 0, "picked": 0.1, "delivered": 1,
+                "exception": 0.6, "cancelled": 0}.get(order.status)
+    if progress is None:  # transit
+        hours = max(0.0, (datetime.utcnow() - order.created_at).total_seconds() / 3600)
+        progress = min(0.92, 0.2 + hours * 0.03)
 
     driver = None
     if order.driver_id:
@@ -383,19 +393,21 @@ def my_order_map(oid: int, user: User = Depends(current_user), db: Session = Dep
         if v:
             vehicle = {"plate": v.plate, "model": v.model}
 
+    real = origin.get("real") and dest.get("real")
     return {
         "order_no": order.order_no,
         "status": order.status,
         "status_label": STATUS_LABEL.get(order.status, order.status),
         "goods": order.goods,
         "origin": origin, "dest": dest,
-        "progress": progress,
+        "progress": round(progress, 3),
         "driver": driver, "vehicle": vehicle,
         "tracks": [{"status": t.status, "location": t.location, "note": t.note,
                     "created_at": (t.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M")}
                    for t in order.tracks],  # created_at 存 UTC，显示 +8
-        "demo_coords": True,
-        "tip": "网点坐标为演示数据，车辆位置按运输进度估算；道路拥堵来自高德实时交通",
+        "demo_coords": not real,
+        "tip": ("起终点按填写地址解析，车辆位置按运输进度估算；道路拥堵来自高德实时交通"
+                if real else "历史运单缺少地址坐标，按城市估算；道路拥堵来自高德实时交通"),
     }
 
 
@@ -425,15 +437,25 @@ def send_parcel(payload: dict, user: User = Depends(current_user), db: Session =
     if not name or not phone:
         raise HTTPException(400, "请填写收件人姓名和电话")
     first = db.scalar(select(Branch).order_by(Branch.id))
+
+    def coord(key):
+        try:
+            v = float(payload.get(key))
+            return v if -180 <= v <= 180 else None
+        except (TypeError, ValueError):
+            return None
+    sender_addr = str(payload.get("sender_address", "")).strip() or "本人寄件（网点自送）"
     order = _create_order(
         db,
         sender_name=user.username,
         sender_phone=user.username,
-        sender_address="本人寄件（网点自送）",
+        sender_address=sender_addr,
         receiver_name=name,
         receiver_phone=phone,
         receiver_address=addr,
         origin_branch_id=first.id if first else None,
+        origin_lng=coord("origin_lng"), origin_lat=coord("origin_lat"),
+        dest_lng=coord("dest_lng"), dest_lat=coord("dest_lat"),
         goods=goods,
         weight_kg=weight,
         remark="用户端寄件",

@@ -22,6 +22,12 @@ NEW_COLUMNS = {
         "banners": "TEXT",
         "active": "INT DEFAULT 1",
     },
+    "orders": {
+        "origin_lng": "DECIMAL(10,6)",
+        "origin_lat": "DECIMAL(10,6)",
+        "dest_lng": "DECIMAL(10,6)",
+        "dest_lat": "DECIMAL(10,6)",
+    },
 }
 
 

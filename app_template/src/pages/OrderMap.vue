@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
+import { geocode, loadAmap } from '../amap'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,32 +23,25 @@ const amapLink = computed(() => {
 
 onMounted(async () => {
   try {
-    const [mapData, cfg] = await Promise.all([
-      api.get(`/mobile/my-orders/${route.params.id}/map`),
-      api.get('/map/config'),
-    ])
+    const mapData = await api.get(`/mobile/my-orders/${route.params.id}/map`)
     data.value = mapData
+    await loadAmap()
+    // 历史订单没存坐标：按填写的地址现场解析，保证路线跟着真实地址走
+    if (!mapData.origin.real || !mapData.dest.real) {
+      const [o, d] = await Promise.all([
+        mapData.origin.real ? null : geocode(mapData.origin.address),
+        mapData.dest.real ? null : geocode(mapData.dest.address),
+      ])
+      if (o) Object.assign(mapData.origin, { lng: o.lng, lat: o.lat })
+      if (d) Object.assign(mapData.dest, { lng: d.lng, lat: d.lat })
+    }
     await nextTick()
-    if (!cfg.key) { mapState.value = 'failed'; return }
-    await loadAmap(cfg.key, cfg.security_jscode)
     try { initMap() } catch (e) { mapState.value = 'failed' }
   } catch (e) {
     error.value = e.message
     mapState.value = 'failed'
   }
 })
-
-function loadAmap(key, jscode) {
-  if (window.AMap) return Promise.resolve()
-  window._AMapSecurityConfig = { securityJsCode: jscode }
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script')
-    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Traffic,AMap.Driving`
-    s.onload = () => (window.AMap ? resolve() : reject(new Error('高德地图加载失败')))
-    s.onerror = () => reject(new Error('高德地图加载失败，请检查网络'))
-    document.head.appendChild(s)
-  })
-}
 
 function pinIcon(color, glyph) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="34" height="44" viewBox="0 0 34 44"><path d="M17 2C8.7 2 2 8.7 2 17c0 10.5 15 25 15 25s15-14.5 15-25C32 8.7 25.3 2 17 2z" fill="${color}" stroke="#ffffff" stroke-width="2"/><circle cx="17" cy="17" r="9" fill="#ffffff"/><text x="17" y="22" font-size="12" text-anchor="middle" fill="${color}" font-family="sans-serif">${glyph}</text></svg>`
@@ -127,8 +121,10 @@ onBeforeUnmount(() => {
       <div class="card">
         <b>运输概况</b>
         <div class="route">
-          <div class="route-line"><i class="dot green"></i><span>{{ data.origin.name }}</span></div>
-          <div class="route-line"><i class="dot red"></i><span>{{ data.dest.name }}</span></div>
+          <div class="route-line"><i class="dot green"></i><span><b>发货</b> {{ data.origin.name }}</span></div>
+          <div class="route-line route-addr">{{ data.origin.address }}</div>
+          <div class="route-line"><i class="dot red"></i><span><b>收货</b> {{ data.dest.name }}</span></div>
+          <div class="route-line route-addr">{{ data.dest.address }}</div>
         </div>
         <div class="progress-label">运输进度 · {{ Math.round(data.progress * 100) }}%</div>
         <div class="progress-track"><div class="progress-fill" :style="{ width: (data.progress * 100) + '%' }"></div></div>
@@ -146,7 +142,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <p class="disclaimer">演示说明：网点坐标为系统模拟数据，车辆位置按运输进度估算，不代表真实 GPS 定位；道路拥堵信息来自高德实时交通。</p>
+      <p class="disclaimer">起终点按填写地址经高德解析定位，路线为高德规划道路；车辆位置按运输进度估算，非实时 GPS；道路拥堵来自高德实时交通。</p>
     </template>
   </div>
 </template>
@@ -172,6 +168,8 @@ onBeforeUnmount(() => {
 .map-external a { font-size: 12px; color: #2563eb; text-decoration: none; }
 .route { margin: 8px 0 14px; }
 .route-line { display: flex; align-items: center; gap: 8px; font-size: 14px; padding: 3px 0; }
+.route-line b { color: #6b7280; font-weight: 600; font-size: 12px; }
+.route-addr { padding-left: 16px; font-size: 12px; color: #9ca3af; line-height: 1.5; }
 .progress-label { font-size: 12px; color: #6b7280; margin-bottom: 6px; }
 .progress-track { height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; }
 .progress-fill { height: 100%; background: #2563eb; border-radius: 4px; }

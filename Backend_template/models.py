@@ -70,6 +70,11 @@ class Order(Base):
     receiver_address: Mapped[str] = mapped_column(String(200), default="")
     origin_branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), nullable=True)
     dest_branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), nullable=True)
+    # 用户填写地址真实解析得到的经纬度（高德 GCJ-02），为空时回退到网点城市估算
+    origin_lng: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    origin_lat: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    dest_lng: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    dest_lat: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("drivers.id"), nullable=True)
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
     goods: Mapped[str] = mapped_column(String(120), default="")
