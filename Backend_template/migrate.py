@@ -9,6 +9,7 @@ from models import Payment, Product, User  # noqa: F401 确保所有表已注册
 NEW_COLUMNS = {
     "users": {
         "active": "INT DEFAULT 1",
+        "account_type": "VARCHAR(20) DEFAULT 'app'",
         "display_name": "VARCHAR(50)",
         "avatar": "TEXT",
         "bound_phone": "VARCHAR(20)",
@@ -26,6 +27,7 @@ NEW_COLUMNS = {
 
 def migrate_columns() -> None:
     insp = sqlalchemy.inspect(engine)
+    added_account_type = False
     with engine.begin() as conn:
         for table, cols in NEW_COLUMNS.items():
             if table not in insp.get_table_names():
@@ -35,8 +37,26 @@ def migrate_columns() -> None:
                 if name not in existing:
                     conn.execute(sqlalchemy.text(
                         f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    if name == "account_type" and table == "users":
+                        added_account_type = True
+    if added_account_type:
+        migrate_account_types()   # 只在首次补列时回填历史账号
+
+
+# 历史数据里没有账号类型，按已知后台账号回填；其余默认 APP 用户
+STAFF_USERNAMES = {
+    "admin", "operator", "111", "llll", "lll", "llliii", "csy",
+    "13912345678", "18135723304", "19933821381",
+}
+
+
+def migrate_account_types() -> None:
+    with engine.begin() as conn:
+        conn.execute(sqlalchemy.text(
+            "UPDATE users SET account_type='staff' WHERE role='admin' OR username IN :names"
+        ).bindparams(names=tuple(STAFF_USERNAMES)))
 
 
 def migrate_tables() -> None:
     Base.metadata.create_all(bind=engine)   # 新表（如 payments）
-    migrate_columns()                       # 旧表补新列
+    migrate_columns()                       # 旧表补新列（首次补 account_type 时回填）

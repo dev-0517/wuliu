@@ -3,7 +3,7 @@ import secrets
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -143,6 +143,7 @@ def me(user: User = Depends(current_user)):
 def _user_out(u: User) -> dict:
     return {
         "id": u.id, "username": u.username, "role": u.role,
+        "account_type": getattr(u, "account_type", "app") or "app",
         "active": 1 if getattr(u, "active", 1) != 0 else 0,
         "display_name": getattr(u, "display_name", "") or "",
         "bound_phone": getattr(u, "bound_phone", "") or "",
@@ -153,9 +154,12 @@ def _user_out(u: User) -> dict:
 
 
 @router.get("/admin/users")
-def admin_users(_: User = Depends(current_user), db: Session = Depends(get_db)):
-    """所有登录用户可读（后台展示 + APP 资料用不到）。"""
-    rows = db.scalars(select(User).order_by(User.id)).all()
+def admin_users(account_type: str = Query("app"), _: User = Depends(current_user), db: Session = Depends(get_db)):
+    """按账号类型返回：app=APP用户（默认），staff=后台账号，all=全部。"""
+    q = select(User)
+    if account_type in ("app", "staff"):
+        q = q.where(User.account_type == account_type)
+    rows = db.scalars(q.order_by(User.id)).all()
     return [_user_out(u) for u in rows]
 
 
@@ -163,7 +167,12 @@ def admin_users(_: User = Depends(current_user), db: Session = Depends(get_db)):
 def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
     username = str(payload.get("username", "")).strip()
     password = str(payload.get("password", ""))
+    account_type = payload.get("account_type", "app")
+    if account_type not in ("app", "staff"):
+        raise HTTPException(400, "账号类型只能是 app 或 staff")
     role = payload.get("role", "operator")
+    if account_type == "app":
+        role = "operator"  # APP 用户统一按 operator 授权访问手机端接口
     if not username or not password:
         raise HTTPException(400, "账号和密码必填")
     if role not in ("admin", "operator"):
@@ -171,8 +180,10 @@ def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Sessi
     if db.scalar(select(User).where(User.username == username)):
         raise HTTPException(409, "该账号已存在")
     u = User(username=username, password_hash=hash_password(password), role=role,
+             account_type=account_type,
              active=int(payload.get("active", 1)),
-             display_name=str(payload.get("display_name", "") or ""))
+             display_name=str(payload.get("display_name", "") or ""),
+             bound_phone=str(payload.get("bound_phone", "") or ""))
     db.add(u)
     db.commit()
     db.refresh(u)
@@ -184,6 +195,19 @@ def admin_user_update(uid: int, payload: dict, admin: User = Depends(require_adm
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "用户不存在")
+    if "account_type" in payload:
+        at = payload["account_type"]
+        if at not in ("app", "staff"):
+            raise HTTPException(400, "账号类型只能是 app 或 staff")
+        if u.id == admin.id and at != "staff":
+            raise HTTPException(400, "不能修改当前登录账号的类型")
+        if u.role == "admin" and at == "app":
+            n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
+            if n <= 1:
+                raise HTTPException(400, "不能把最后一个启用的管理员改成APP用户")
+        u.account_type = at
+        if at == "app":
+            u.role = "operator"
     if "role" in payload:
         role = payload["role"]
         if role not in ("admin", "operator"):

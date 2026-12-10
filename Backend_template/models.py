@@ -12,7 +12,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20), default="operator")  # admin / operator
+    role: Mapped[str] = mapped_column(String(20), default="operator")  # admin / operator（后台权限）
+    account_type: Mapped[str] = mapped_column(String(20), default="app")  # app=APP用户 / staff=后台账号
     active: Mapped[int] = mapped_column(Integer, default=1)            # 1 启用 / 0 停用
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     # —— 用户端 APP 资料与绑定（2026-11 新增，靠 migrate_columns 自动补列）——
