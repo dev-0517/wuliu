@@ -3,6 +3,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 const routes = [
   { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
   { path: '/', name: 'dashboard', component: () => import('./views/DashboardView.vue'), meta: { title: '运营总览' } },
+  { path: '/analytics', name: 'analytics', component: () => import('./views/AnalyticsView.vue'), meta: { title: '数据分析' } },
   { path: '/orders', name: 'orders', component: () => import('./views/OrdersView.vue'), meta: { title: '运单管理' } },
   { path: '/orders/new', name: 'order-new', component: () => import('./views/OrderFormView.vue'), meta: { title: '新建运单' } },
   { path: '/orders/:id', name: 'order-detail', component: () => import('./views/OrderDetailView.vue'), meta: { title: '运单详情' } },

@@ -22,6 +22,7 @@ const tabs = [
   { path: '/', ico: '📦', label: '快递' },
   { path: '/chat', ico: '💬', label: '消息' },
   { path: '/ai', ico: '✦', label: 'AI助手' },
+  { path: '/analytics', ico: '◔', label: '分析' },
   { path: '/branches', ico: '🏪', label: '网点' },
   { path: '/mall', ico: '🛍️', label: '商城' },
   { path: '/me', ico: '👤', label: '我的' },

@@ -10,6 +10,7 @@ const isPublic = computed(() => route.meta.public)
 // 每个模块一个低饱和主题色，只用于标题条、选中态和描边
 const themes = {
   dashboard: ['#2563eb', '#eaf1ff', '#f8faff'],
+  analytics: ['#0d9488', '#d9f1ed', '#f5fbfa'],
   orders: ['#2563eb', '#eaf1ff', '#f8faff'],
   payments: ['#c2800b', '#fbf0d9', '#fffcf5'],
   vehicles: ['#0d9488', '#d9f1ed', '#f5fbfa'],
@@ -34,6 +35,7 @@ const user = computed(() => {
 
 const items = {
   dashboard: { name: 'dashboard', label: '运营总览', path: '/', icon: '▦' },
+  analytics: { name: 'analytics', label: '数据分析', short: '分析', path: '/analytics', icon: '◔' },
   orders: { name: 'orders', label: '运单管理', path: '/orders', icon: '▤' },
   payments: { name: 'payments', label: '支付审核', path: '/payments', icon: '¥' },
   vehicles: { name: 'vehicles', label: '车辆管理', path: '/vehicles', icon: '▭' },
@@ -47,6 +49,7 @@ const items = {
 // 侧栏菜单：三个两两合并的分组 + 三个独立入口
 const menus = [
   items.dashboard,
+  items.analytics,
   items.orders,
   { label: '司机车辆', icon: '☻', children: [items.drivers, items.vehicles] },
   { label: '商品支付', icon: '◈', children: [items.products, items.payments] },
@@ -151,7 +154,7 @@ function logout() {
         :class="{ active: m.children ? groupActive(m) : isActive(m) }"
         @click="tabClick(m)"
       >
-        {{ m.label }}
+        {{ m.short || m.label }}
       </a>
     </nav>
   </div>

@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import AiAssistant from './pages/AiAssistant.vue'
+import Analysis from './pages/Analysis.vue'
 import Branches from './pages/Branches.vue'
 import Chat from './pages/Chat.vue'
 import Home from './pages/Home.vue'
@@ -27,6 +28,7 @@ const router = createRouter({
     { path: '/chat', component: Chat },
     { path: '/chat/:peerId', component: Chat },
     { path: '/ai', component: AiAssistant },
+    { path: '/analytics', component: Analysis },
     { path: '/location', component: Location },
     { path: '/me', component: Me },
   ],
