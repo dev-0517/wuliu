@@ -6,7 +6,7 @@ import math
 import random
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -289,7 +289,8 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
     ids = [o.id for o in rows]
     paid_ids = set(db.scalars(select(Payment.order_id).where(
         Payment.order_id.in_(ids), Payment.status.in_(["paid", "approved"]))).all()) if ids else set()
-    now = bj_now()
+    # created_at 由数据库 func.now() 写入的是 UTC，比较必须用 UTC，否则差 8 小时导致刚下单就被判超时
+    now = datetime.utcnow()
     expired = []
     for o in rows:
         role = "收件" if o.receiver_phone in phones else "寄件"
@@ -319,7 +320,7 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
             "amount": float(prod.price) if prod else 0.0,
             "expire_in": expire_in,
             "contact_phone": CONTACT_PHONE,
-            "created_at": o.created_at.strftime("%m-%d %H:%M"),
+            "created_at": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
         })
     if expired:
         db.commit()
