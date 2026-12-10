@@ -41,6 +41,7 @@ def migrate_columns() -> None:
                         added_account_type = True
     if added_account_type:
         migrate_account_types()   # 只在首次补列时回填历史账号
+    backfill_bound_phones()       # 手机号账号默认绑定手机号（幂等）
 
 
 # 历史数据里没有账号类型，按已知后台账号回填；其余默认 APP 用户
@@ -57,6 +58,21 @@ def migrate_account_types() -> None:
         ).bindparams(names=tuple(STAFF_USERNAMES)))
 
 
+def backfill_bound_phones() -> None:
+    """历史手机号账号：用户名为 11 位手机号且未绑定手机的，回填为用户名。"""
+    import re as _re
+    with engine.begin() as conn:
+        rows = conn.execute(sqlalchemy.text(
+            "SELECT id, username FROM users WHERE bound_phone IS NULL OR bound_phone=''"
+        )).fetchall()
+        for uid, username in rows:
+            if username and _re.fullmatch(r"1\d{10}", str(username)):
+                conn.execute(sqlalchemy.text(
+                    "UPDATE users SET bound_phone=:p WHERE id=:id"
+                ).bindparams(p=username, id=uid))
+
+
 def migrate_tables() -> None:
     Base.metadata.create_all(bind=engine)   # 新表（如 payments）
     migrate_columns()                       # 旧表补新列（首次补 account_type 时回填）
+    backfill_bound_phones()                 # 手机号账号默认绑定手机号

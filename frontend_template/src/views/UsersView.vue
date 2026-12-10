@@ -155,20 +155,20 @@ onMounted(load)
       <button :class="{ on: accountType === 'staff' }" @click="switchType('staff')">后台账号</button>
     </div>
 
-    <p v-if="accountType === 'app'" class="tip">这里管理 APP 用户（扫码登录生成的访客账号 guest_… / 手机号注册账号）；管理员和操作员账号在「后台账号」中管理。</p>
-    <p v-else-if="!isAdmin" class="tip" style="margin: 0 0 12px">当前为操作员账号：可新增 / 编辑 / 停用 / 黑名单 / 重置密码；修改角色、账号类型等提权操作需管理员账号。</p>
+    <p v-if="accountType === 'app'" class="tip">这里管理 APP 用户（扫码登录生成的访客账号 guest_… / 手机号注册账号，注册时自动绑定手机号）；APP 用户由用户在手机上自己注册，后台不能新增。管理员和操作员账号在「后台账号」中管理。</p>
+    <p v-else-if="!isAdmin" class="tip" style="margin: 0 0 12px">当前为操作员账号：可编辑 / 停用 / 黑名单 / 重置密码；修改角色、账号类型等提权操作需管理员账号。</p>
 
-    <div class="panel">
-      <div class="page-head"><h3>{{ accountType === 'app' ? '新增APP用户' : '新增后台账号' }}</h3></div>
+    <div v-if="accountType === 'staff'" class="panel">
+      <div class="page-head"><h3>新增后台账号</h3></div>
       <div class="row">
         <input v-model="form.username" placeholder="登录账号 / 手机号" style="width: 160px" />
         <input v-model="form.password" placeholder="初始密码" style="width: 140px" />
         <input v-model="form.display_name" placeholder="昵称（选填）" style="width: 130px" />
         <input v-model="form.bound_phone" placeholder="绑定手机（选填）" style="width: 150px" />
-        <select v-if="accountType === 'staff'" v-model="form.role" style="width: 120px">
+        <select v-model="form.role" style="width: 120px">
           <option value="operator">操作员</option><option value="admin">管理员</option>
         </select>
-        <button class="primary" @click="add">{{ accountType === 'app' ? '添加APP用户' : '添加账号' }}</button>
+        <button class="primary" @click="add">添加账号</button>
       </div>
       <p v-if="error" class="err" style="margin: 10px 0 0">{{ error }}</p>
     </div>

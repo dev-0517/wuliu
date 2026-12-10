@@ -1,4 +1,5 @@
 import random
+import re
 import secrets
 import time
 import uuid
@@ -50,7 +51,10 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
 def register(payload: RegisterIn, db: Session = Depends(get_db)):
     if db.scalar(select(User).where(User.username == payload.username)):
         raise HTTPException(409, "该用户名已被注册")
-    user = User(username=payload.username, password_hash=hash_password(payload.password), role="operator")
+    # 用户名是 11 位手机号时，注册即默认绑定该手机号
+    bound = payload.username if re.fullmatch(r"1\d{10}", payload.username) else ""
+    user = User(username=payload.username, password_hash=hash_password(payload.password), role="operator",
+                bound_phone=bound)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -86,8 +90,13 @@ def phone_login(payload: PhoneLoginIn, db: Session = Depends(get_db)):
     _sms_codes.pop(payload.phone, None)
     user = db.scalar(select(User).where(User.username == payload.phone))
     if not user:
-        user = User(username=payload.phone, password_hash=hash_password(secrets.token_hex(16)), role="operator")
+        user = User(username=payload.phone, password_hash=hash_password(secrets.token_hex(16)), role="operator",
+                    bound_phone=payload.phone)
         db.add(user)
+        db.commit()
+        db.refresh(user)
+    elif not getattr(user, "bound_phone", ""):
+        user.bound_phone = payload.phone   # 老用户手机号登录，补绑手机号
         db.commit()
         db.refresh(user)
     return _token_out(user)
