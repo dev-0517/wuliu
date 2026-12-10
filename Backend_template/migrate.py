@@ -41,8 +41,12 @@ def migrate_columns() -> None:
             existing = {c["name"] for c in insp.get_columns(table)}
             for name, ddl in cols.items():
                 if name not in existing:
-                    conn.execute(sqlalchemy.text(
-                        f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    try:
+                        conn.execute(sqlalchemy.text(
+                            f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                    except Exception as exc:  # 并发/重启导致列已存在时忽略，保证幂等
+                        if "Duplicate column" not in str(exc):
+                            raise
                     if name == "account_type" and table == "users":
                         added_account_type = True
     if added_account_type:
