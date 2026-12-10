@@ -79,7 +79,7 @@ async function add() {
       password: form.password,
       display_name: form.display_name,
       bound_phone: form.bound_phone,
-      role: accountType.value === 'staff' ? form.role : 'operator',
+      role: (accountType.value === 'staff' && isAdmin.value) ? form.role : 'operator',
       account_type: accountType.value,
       active: form.active,
     })
@@ -93,16 +93,19 @@ async function add() {
 
 async function saveEdit() {
   error.value = ''
+  const payload = {
+    display_name: editForm.display_name,
+    bound_phone: editForm.bound_phone,
+    bound_wechat: editForm.bound_wechat,
+    bound_qq: editForm.bound_qq,
+    active: editForm.active,
+  }
+  if (isAdmin.value) {
+    payload.role = editForm.role
+    payload.account_type = editForm.account_type
+  }
   try {
-    const r = await api.put(`/auth/admin/users/${detail.value.id}`, {
-      display_name: editForm.display_name,
-      bound_phone: editForm.bound_phone,
-      bound_wechat: editForm.bound_wechat,
-      bound_qq: editForm.bound_qq,
-      role: editForm.role,
-      account_type: editForm.account_type,
-      active: editForm.active,
-    })
+    const r = await api.put(`/auth/admin/users/${detail.value.id}`, payload)
     Object.assign(detail.value, r)
     editing.value = false
     msg('已保存')
@@ -153,9 +156,9 @@ onMounted(load)
     </div>
 
     <p v-if="accountType === 'app'" class="tip">这里管理 APP 注册用户；管理员和操作员账号在「后台账号」中管理。</p>
-    <p v-else-if="!isAdmin" class="err" style="margin: 0 0 12px">当前为操作员账号：可查看后台账号；新增 / 编辑 / 停用 / 重置密码需管理员账号登录。</p>
+    <p v-else-if="!isAdmin" class="tip" style="margin: 0 0 12px">当前为操作员账号：可新增 / 编辑 / 停用 / 黑名单 / 重置密码；修改角色、账号类型等提权操作需管理员账号。</p>
 
-    <div v-if="isAdmin" class="panel">
+    <div class="panel">
       <div class="page-head"><h3>{{ accountType === 'app' ? '新增APP用户' : '新增后台账号' }}</h3></div>
       <div class="row">
         <input v-model="form.username" placeholder="登录账号 / 手机号" style="width: 160px" />
@@ -201,12 +204,11 @@ onMounted(load)
             <td v-if="accountType === 'app'">{{ u.bound_phone || '—' }}</td>
             <td>{{ u.created_at || '—' }}</td>
             <td class="ops">
-              <button v-if="isAdmin" class="mini" :class="u.active ? 'danger' : 'restore'" @click.stop="toggle(u)">
+              <button class="mini" :class="u.active ? 'danger' : 'restore'" @click.stop="toggle(u)">
                 {{ accountType === 'app'
                   ? (u.active ? '加入黑名单' : '恢复使用')
                   : (u.active ? '停用账号' : '恢复账号') }}
               </button>
-              <span v-else class="muted">—</span>
             </td>
             <td class="arrow">›</td>
           </tr>
@@ -241,12 +243,12 @@ onMounted(load)
             <div class="field"><label>绑定手机</label><input v-model="editForm.bound_phone" /></div>
             <div class="field"><label>绑定微信</label><input v-model="editForm.bound_wechat" /></div>
             <div class="field"><label>绑定 QQ</label><input v-model="editForm.bound_qq" /></div>
-            <div class="field"><label>账号类型</label>
+            <div v-if="isAdmin" class="field"><label>账号类型</label>
               <select v-model="editForm.account_type">
                 <option value="app">APP用户</option><option value="staff">后台账号</option>
               </select>
             </div>
-            <div v-if="editForm.account_type === 'staff'" class="field"><label>角色</label>
+            <div v-if="isAdmin && editForm.account_type === 'staff'" class="field"><label>角色</label>
               <select v-model="editForm.role"><option value="operator">操作员</option><option value="admin">管理员</option></select>
             </div>
             <div class="field"><label>状态</label>
@@ -272,7 +274,7 @@ onMounted(load)
               <div><span class="k">绑定 QQ</span><span>{{ detail.bound_qq || '—' }}</span></div>
               <div><span class="k">用户 ID</span><span>{{ detail.id }}</span></div>
             </div>
-            <div v-if="isAdmin" class="dialog-acts">
+            <div class="dialog-acts">
               <button @click="editing = true">编辑资料</button>
               <button @click="resetFor = true">重置密码</button>
               <button class="danger" @click="toggle(detail)">

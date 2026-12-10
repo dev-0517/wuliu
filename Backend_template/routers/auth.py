@@ -164,7 +164,7 @@ def admin_users(account_type: str = Query("app"), _: User = Depends(current_user
 
 
 @router.post("/admin/users")
-def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_user_create(payload: dict, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     username = str(payload.get("username", "")).strip()
     password = str(payload.get("password", ""))
     account_type = payload.get("account_type", "app")
@@ -177,6 +177,8 @@ def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Sessi
         raise HTTPException(400, "账号和密码必填")
     if role not in ("admin", "operator"):
         raise HTTPException(400, "角色只能是 admin 或 operator")
+    if role == "admin" and actor.role != "admin":
+        raise HTTPException(403, "只有管理员能创建管理员账号")
     if db.scalar(select(User).where(User.username == username)):
         raise HTTPException(409, "该账号已存在")
     u = User(username=username, password_hash=hash_password(password), role=role,
@@ -191,10 +193,13 @@ def admin_user_create(payload: dict, _: User = Depends(require_admin), db: Sessi
 
 
 @router.put("/admin/users/{uid}")
-def admin_user_update(uid: int, payload: dict, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_user_update(uid: int, payload: dict, admin: User = Depends(current_user), db: Session = Depends(get_db)):
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "用户不存在")
+    # 提权类操作（改账号类型 / 改角色）仅管理员可执行
+    if ("account_type" in payload or "role" in payload) and admin.role != "admin":
+        raise HTTPException(403, "只有管理员能修改账号类型或角色")
     if "account_type" in payload:
         at = payload["account_type"]
         if at not in ("app", "staff"):
@@ -223,6 +228,8 @@ def admin_user_update(uid: int, payload: dict, admin: User = Depends(require_adm
         active = int(payload["active"])
         if u.id == admin.id and active == 0:
             raise HTTPException(400, "不能停用当前登录的账号")
+        if u.role == "admin" and u.id != admin.id and admin.role != "admin":
+            raise HTTPException(403, "只有管理员能停用管理员账号")
         if u.role == "admin" and active == 0:
             n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
             if n <= 1:
@@ -237,10 +244,12 @@ def admin_user_update(uid: int, payload: dict, admin: User = Depends(require_adm
 
 
 @router.post("/admin/users/{uid}/reset-password")
-def admin_user_reset(uid: int, payload: dict, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_user_reset(uid: int, payload: dict, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "用户不存在")
+    if u.role == "admin" and actor.role != "admin":
+        raise HTTPException(403, "只有管理员能重置管理员密码")
     password = str(payload.get("password", ""))
     if not password:
         raise HTTPException(400, "新密码必填")
@@ -250,12 +259,14 @@ def admin_user_reset(uid: int, payload: dict, _: User = Depends(require_admin), 
 
 
 @router.delete("/admin/users/{uid}")
-def admin_user_delete(uid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+def admin_user_delete(uid: int, admin: User = Depends(current_user), db: Session = Depends(get_db)):
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "用户不存在")
     if u.id == admin.id:
         raise HTTPException(400, "不能删除当前登录的账号")
+    if u.role == "admin" and admin.role != "admin":
+        raise HTTPException(403, "只有管理员能删除管理员账号")
     if u.role == "admin":
         n = db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.active != 0)) or 0
         if n <= 1:
