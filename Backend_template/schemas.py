@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 
 class ORMModel(BaseModel):
@@ -141,6 +141,13 @@ class OrderOut(ORMModel):
     created_at: datetime
     updated_at: datetime
 
+    # 数据库用 func.now() 存 UTC，输出统一 +8 转北京时间字符串
+    @field_serializer("created_at", "updated_at")
+    def _bj(self, v: datetime | None) -> str:
+        if not v:
+            return ""
+        return (v + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+
 
 class TrackOut(ORMModel):
     id: int
@@ -148,6 +155,12 @@ class TrackOut(ORMModel):
     location: str
     note: str
     created_at: datetime
+
+    @field_serializer("created_at")
+    def _bj(self, v: datetime | None) -> str:
+        if not v:
+            return ""
+        return (v + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 class OrderDetail(OrderOut):

@@ -6,6 +6,7 @@ AI 助手用 receiver_id=0 表示，发消息给它时后端自动调用通义�
 import io
 import os
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import qrcode
@@ -157,7 +158,7 @@ def friend_requests(user: User = Depends(current_user), db: Session = Depends(ge
         out.append({"id": r.id, "applicant_id": r.applicant_id,
                     "display_name": (u.display_name or u.username) if u else f"用户{r.applicant_id}",
                     "avatar": u.avatar if u else "", "note": r.note,
-                    "created_at": r.created_at.strftime("%m-%d %H:%M") if r.created_at else ""})
+                    "created_at": (r.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if r.created_at else ""})
     return out
 
 
@@ -238,7 +239,7 @@ def conversations(user: User = Depends(current_user), db: Session = Depends(get_
                                       "[视频]" if last.msg_type == "video" else
                                       "[文件]" if last.msg_type == "file" else "")),
             "last_type": last.msg_type,
-            "time": last.created_at.strftime("%m-%d %H:%M") if last.created_at else "",
+            "time": (last.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if last.created_at else "",
             "unread": unread,
         })
         out.append(info)
@@ -264,11 +265,11 @@ def messages(peer_id: int, user: User = Depends(current_user), db: Session = Dep
     for m in rows:
         if str(user.id) in (m.deleted_by or "").split(","):
             continue  # 我删掉的消息，自己不再可见
-        expired = bool(m.created_at and (bj_now() - m.created_at).total_seconds() > 120)
+        expired = bool(m.created_at and (datetime.utcnow() - m.created_at).total_seconds() > 120)  # created_at 存 UTC
         out.append({
             "id": m.id, "from_me": m.sender_id == user.id, "msg_type": m.msg_type,
             "content": m.content, "file_url": m.file_url, "file_name": m.file_name,
-            "time": m.created_at.strftime("%H:%M") if m.created_at else "",
+            "time": (m.created_at + timedelta(hours=8)).strftime("%H:%M") if m.created_at else "",
             "read": bool(m.is_read),  # 我发的消息：对方是否已读
             "expired": expired,       # 超 2 分钟：只能删除（仅自己不可见），不能撤回
         })
@@ -288,7 +289,7 @@ def user_card(peer_id: int, user: User = Depends(current_user), db: Session = De
         "id": u.id,
         "display_name": u.display_name or u.username,
         "avatar": u.avatar or "",
-        "member_since": u.created_at.strftime("%Y-%m") if u.created_at else "",
+        "member_since": (u.created_at + timedelta(hours=8)).strftime("%Y-%m") if u.created_at else "",
         "phone_masked": masked,
         "has_wechat": bool(u.bound_wechat),
         "has_qq": bool(u.bound_qq),
@@ -356,7 +357,7 @@ def recall(message_id: int, user: User = Depends(current_user), db: Session = De
         raise HTTPException(403, "只能撤回自己发的消息")
     if m.msg_type == "recall":
         return {"ok": True}
-    if m.created_at and (bj_now() - m.created_at).total_seconds() > 120:
+    if m.created_at and (datetime.utcnow() - m.created_at).total_seconds() > 120:  # created_at 存 UTC
         raise HTTPException(400, "发送超过 2 分钟的消息不能撤回了")
     m.msg_type = "recall"
     m.content = ""

@@ -1,6 +1,7 @@
 import json
 import os
 import urllib.request
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -40,7 +41,7 @@ def _overview(db: Session) -> str:
     order_rows = [{
         "单号": o.order_no, "货物": o.goods, "状态": o.status,
         "重量kg": float(o.weight_kg or 0),
-        "创建时间": o.created_at.strftime("%m-%d %H:%M") if o.created_at else "",
+        "创建时间": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if o.created_at else "",
     } for o in recent_orders]
 
     vehicle_rows = [{
@@ -90,7 +91,7 @@ def _user_overview(db: Session, user: User | None) -> str:
             "金额": float(p.amount or 0),
             "方式": "微信" if p.method == "wechat" else "支付宝",
             "状态": p.status,
-            "创建时间": p.created_at.strftime("%m-%d %H:%M") if p.created_at else "",
+            "创建时间": (p.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if p.created_at else "",
         })
 
     paid_order_ids = set(db.scalars(select(Payment.order_id).where(

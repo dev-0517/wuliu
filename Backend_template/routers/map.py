@@ -107,7 +107,7 @@ def _locate(order: Order) -> dict:
     # 进度：固定状态映射 + 运输中按创建时间推进
     progress = STATUS_PROGRESS.get(order.status)
     if progress is None:  # transit
-        hours = max(0.0, (bj_now() - order.created_at).total_seconds() / 3600)
+        hours = max(0.0, (datetime.utcnow() - order.created_at).total_seconds() / 3600)  # created_at 存 UTC
         progress = min(0.85, 0.25 + hours * 0.02)
 
     cur_lng = lng1 + (lng2 - lng1) * progress

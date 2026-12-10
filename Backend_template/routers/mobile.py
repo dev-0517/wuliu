@@ -392,8 +392,8 @@ def my_order_map(oid: int, user: User = Depends(current_user), db: Session = Dep
         "progress": progress,
         "driver": driver, "vehicle": vehicle,
         "tracks": [{"status": t.status, "location": t.location, "note": t.note,
-                    "created_at": t.created_at.strftime("%m-%d %H:%M")}
-                   for t in order.tracks],
+                    "created_at": (t.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M")}
+                   for t in order.tracks],  # created_at 存 UTC，显示 +8
         "demo_coords": True,
         "tip": "网点坐标为演示数据，车辆位置按运输进度估算；道路拥堵来自高德实时交通",
     }
@@ -637,7 +637,7 @@ def my_payments(user: User = Depends(current_user), db: Session = Depends(get_db
         out.append({
             "id": r.id, "order_no": o.order_no if o else "", "goods": o.goods if o else "",
             "method": r.method, "amount": float(r.amount), "status": r.status,
-            "created_at": r.created_at.strftime("%m-%d %H:%M"),
+            "created_at": (r.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
         })
     return out
 
@@ -704,7 +704,7 @@ def profile(user: User = Depends(current_user)):
         "bound_phone": _mask_phone(user.bound_phone) if user.bound_phone else "",
         "bound_wechat": user.bound_wechat or "",
         "bound_qq": user.bound_qq or "",
-        "created_at": user.created_at.strftime("%Y-%m-%d"),
+        "created_at": (user.created_at + timedelta(hours=8)).strftime("%Y-%m-%d"),
     }
 
 

@@ -1,7 +1,7 @@
 """个人相册：用户上传生活照片/视频，他人访问主页可见；可对特定用户隐藏（隐私）。"""
 import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -37,7 +37,7 @@ def detect_kind(name: str) -> str:
 def photo_dict(p: Photo, owner: bool = False) -> dict:
     d = {
         "id": p.id, "url": p.url, "media_type": p.media_type,
-        "time": p.created_at.strftime("%Y-%m-%d") if p.created_at else "",
+        "time": (p.created_at + timedelta(hours=8)).strftime("%Y-%m-%d") if p.created_at else "",
     }
     if owner:
         d["hidden_to"] = [int(x) for x in (p.hidden_to or "").split(",") if x]

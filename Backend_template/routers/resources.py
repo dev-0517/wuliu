@@ -1,3 +1,4 @@
+from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ def _order_brief(o: Order) -> dict:
         "goods": o.goods,
         "weight_kg": float(o.weight_kg or 0),
         "status": o.status,
-        "created_at": o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "",
+        "created_at": (o.created_at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M") if o.created_at else "",
     }
 
 

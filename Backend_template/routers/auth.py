@@ -3,6 +3,7 @@ import re
 import secrets
 import time
 import uuid
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -161,7 +162,7 @@ def _user_out(u: User) -> dict:
         "bound_phone": getattr(u, "bound_phone", "") or "",
         "bound_wechat": getattr(u, "bound_wechat", "") or "",
         "bound_qq": getattr(u, "bound_qq", "") or "",
-        "created_at": u.created_at.strftime("%Y-%m-%d %H:%M") if u.created_at else "",
+        "created_at": (u.created_at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M") if u.created_at else "",
     }
 
 

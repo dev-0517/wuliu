@@ -36,7 +36,8 @@ def payments_list(user: User = Depends(current_user), db: Session = Depends(get_
             "driver_id": o.driver_id if o else None,
             "method": r.method, "amount": float(r.amount or 0), "status": r.status,
             "created_at": (r.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
-            "reviewed_at": (r.reviewed_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if r.reviewed_at else "",
+            # reviewed_at 用 bj_now() 存的是北京时间，无需再 +8
+            "reviewed_at": r.reviewed_at.strftime("%m-%d %H:%M") if r.reviewed_at else "",
         })
     return out
 
