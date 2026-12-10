@@ -1,3 +1,6 @@
+import base64
+import io
+import os
 import random
 import re
 import secrets
@@ -5,7 +8,9 @@ import time
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import qrcode
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -106,12 +111,18 @@ def phone_login(payload: PhoneLoginIn, db: Session = Depends(get_db)):
 
 
 @router.post("/qr/create", response_model=QrCreateOut)
-def qr_create(db: Session = Depends(get_db)):
-    """生成扫码登录二维码。演示模式：二维码由前端绘制，需点击「模拟扫码」确认。"""
+def qr_create(request: Request, db: Session = Depends(get_db)):
+    """生成扫码登录二维码：内容为手机端确认页链接，真二维码由后端绘制。"""
     _cleanup()
     qid = uuid.uuid4().hex
     _qr_logins[qid] = {"status": "waiting", "expire": time.time() + QR_TTL}
-    return QrCreateOut(uuid=qid, expire_in=QR_TTL)
+    base = (os.getenv("PUBLIC_BASE_URL") or str(request.base_url)).rstrip("/")
+    confirm_url = f"{base}/app/#/scan-confirm?uuid={qid}"
+    img = qrcode.make(confirm_url)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    data_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    return QrCreateOut(uuid=qid, expire_in=QR_TTL, qr=data_url, confirm_url=confirm_url)
 
 
 @router.get("/qr/poll", response_model=QrPollOut)
@@ -128,18 +139,15 @@ def qr_poll(uuid: str, db: Session = Depends(get_db)):
 
 
 @router.post("/qr/confirm", response_model=TokenOut)
-def qr_confirm(uuid: str, db: Session = Depends(get_db)):
-    """确认扫码（演示模式由前端按钮触发；真实环境由微信/QQ 开放平台回调）。"""
+def qr_confirm(uuid: str, db: Session = Depends(get_db),
+               user: User = Depends(current_user)):
+    """手机端扫码后确认：把当前已登录用户绑定到该二维码，电脑端轮询取得同一登录态。"""
     _cleanup()
     item = _qr_logins.get(uuid)
     if not item:
         raise HTTPException(404, "二维码已过期，请刷新")
-    # 为本次扫码创建一个临时访客账号
-    user = User(username=f"guest_{uuid[:8]}", password_hash=hash_password(secrets.token_hex(16)), role="operator",
-                account_type="app")
-    db.add(user)
-    db.commit()
-    db.refresh(user)
+    if getattr(user, "active", 1) == 0:
+        raise HTTPException(403, "该账号已被停用，无法扫码登录")
     out = _token_out(user)
     item["status"] = "confirmed"
     item["token"] = out.token

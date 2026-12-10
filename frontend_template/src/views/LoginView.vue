@@ -99,67 +99,24 @@ async function phoneSubmit() {
   }
 }
 
-// ---------- 扫码登录（微信 / QQ，演示模式模拟扫码） ----------
+// ---------- 扫码登录（真二维码：手机 APP 已登录用户扫码确认） ----------
 const qrModal = ref(false)
-const qrType = ref('wechat') // wechat | qq
 const qrUuid = ref('')
+const qrImage = ref('')       // 真二维码 data URL（后端生成）
 const qrStatus = ref('loading') // loading | waiting | confirmed | expired
 let pollTimer = null
 let pollBusy = false
 
-// 伪二维码绘制：用 uuid 做种子的确定性伪随机点阵 + 三个定位角
-function mulberry32(seed) {
-  return function () {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function drawQr(canvasEl, seed) {
-  const N = 25
-  const cell = 8
-  const size = N * cell
-  canvasEl.width = size
-  canvasEl.height = size
-  const ctx = canvasEl.getContext('2d')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, size, size)
-  const rand = mulberry32(seed)
-  const inFinder = (r, c) =>
-    (r < 7 && c < 7) || (r < 7 && c >= N - 7) || (r >= N - 7 && c < 7)
-  ctx.fillStyle = qrType.value === 'wechat' ? '#07c160' : '#12b7f5'
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      if (inFinder(r, c)) continue
-      if (rand() < 0.45) ctx.fillRect(c * cell, r * cell, cell - 1, cell - 1)
-    }
-  }
-  // 三个定位角
-  const finder = (ox, oy) => {
-    ctx.fillStyle = '#111'
-    ctx.fillRect(ox * cell, oy * cell, 7 * cell, 7 * cell)
-    ctx.fillStyle = '#fff'
-    ctx.fillRect((ox + 1) * cell, (oy + 1) * cell, 5 * cell, 5 * cell)
-    ctx.fillStyle = '#111'
-    ctx.fillRect((ox + 2) * cell, (oy + 2) * cell, 3 * cell, 3 * cell)
-  }
-  finder(0, 0)
-  finder(0, N - 7)
-  finder(N - 7, 0)
-}
-
-async function openQr(type) {
-  qrType.value = type
+async function openQr() {
   qrUuid.value = ''
+  qrImage.value = ''
   qrStatus.value = 'loading'
   qrModal.value = true
   try {
     const data = await api.post('/auth/qr/create', {})
     qrUuid.value = data.uuid
+    qrImage.value = data.qr
     qrStatus.value = 'waiting'
-    drawQr(document.getElementById('qr-canvas'), parseInt(data.uuid.slice(0, 8), 16))
     startPoll()
   } catch (e) {
     qrStatus.value = 'expired'
@@ -187,15 +144,6 @@ function startPoll() {
       pollBusy = false
     }
   }, 2000)
-}
-
-async function mockScan() {
-  if (!qrUuid.value || qrStatus.value !== 'waiting') return
-  try {
-    await api.post(`/auth/qr/confirm?uuid=${qrUuid.value}`, {})
-  } catch (e) {
-    qrStatus.value = 'expired'
-  }
 }
 
 function closeQr() {
@@ -267,31 +215,26 @@ const markers = [
       <!-- 其他登录方式 -->
       <div class="divider"><span>其他方式登录</span></div>
       <div class="other-login">
-        <div class="oauth-item" @click="openQr('wechat')">
-          <span class="oauth-icon wechat">微</span>
-          <span>微信</span>
-        </div>
-        <div class="oauth-item" @click="openQr('qq')">
-          <span class="oauth-icon qq">Q</span>
-          <span>QQ</span>
+        <div class="oauth-item" @click="openQr()">
+          <span class="oauth-icon wechat">扫</span>
+          <span>扫码登录</span>
         </div>
       </div>
     </div>
 
-    <!-- 扫码登录弹窗 -->
+    <!-- 扫码登录弹窗：真二维码，手机 APP 已登录用户扫码确认 -->
     <div v-if="qrModal" class="qr-mask" @click.self="closeQr">
       <div class="qr-card">
         <span class="qr-close" @click="closeQr">×</span>
-        <h3>{{ qrType === 'wechat' ? '微信扫码登录' : 'QQ 扫码登录' }}</h3>
+        <h3>扫码登录</h3>
         <div class="qr-box">
-          <canvas id="qr-canvas" v-show="qrStatus === 'waiting'"></canvas>
+          <img v-if="qrImage" :src="qrImage" class="qr-img" alt="登录二维码" />
           <div v-if="qrStatus === 'loading'" class="qr-state">生成中…</div>
           <div v-if="qrStatus === 'confirmed'" class="qr-state ok">✓ 扫码成功，正在进入系统…</div>
           <div v-if="qrStatus === 'expired'" class="qr-state">二维码已过期，请关闭重试</div>
         </div>
-        <p class="qr-tip">请使用{{ qrType === 'wechat' ? '微信' : 'QQ' }}扫一扫</p>
-        <p class="qr-demo">演示环境未接微信/QQ 开放平台，点击下方按钮模拟手机扫码</p>
-        <button class="login-btn" :disabled="qrStatus !== 'waiting'" @click="mockScan">模拟扫码登录</button>
+        <p class="qr-tip">请用手机 APP 扫一扫，并在手机上确认登录</p>
+        <p class="qr-demo">需在手机 APP 中先登录账号；扫码后电脑端将自动以该账号登录</p>
       </div>
     </div>
   </div>
@@ -511,7 +454,8 @@ const markers = [
   border: 1px solid #e5e7eb;
   border-radius: 8px;
 }
-.qr-box canvas { width: 200px; height: 200px; }
+.qr-box canvas, .qr-img { width: 200px; height: 200px; }
+.qr-img { image-rendering: pixelated; border-radius: 6px; }
 .qr-state {
   font-size: 13px;
   color: #6b7280;

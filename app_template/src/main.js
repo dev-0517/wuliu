@@ -13,12 +13,14 @@ import Me from './pages/Me.vue'
 import MyOrders from './pages/MyOrders.vue'
 import OrderDetail from './pages/OrderDetail.vue'
 import OrderMap from './pages/OrderMap.vue'
+import ScanConfirm from './pages/ScanConfirm.vue'
 import './style.css'
 
 const router = createRouter({
   history: createWebHashHistory('/app/'),
   routes: [
     { path: '/login', component: Login },
+    { path: '/scan-confirm', component: ScanConfirm },
     { path: '/', component: Home },
     { path: '/order/:id', component: OrderDetail },
     { path: '/order/:id/map', component: OrderMap },
@@ -34,9 +36,9 @@ const router = createRouter({
   ],
 })
 
-// 未登录跳登录页（login 页自身除外）
+// 未登录跳登录页（login / 扫码确认页除外，确认页内部自行处理登录引导）
 router.beforeEach((to) => {
-  if (to.path !== '/login' && !localStorage.getItem('app_token')) {
+  if (!['/login', '/scan-confirm'].includes(to.path) && !localStorage.getItem('app_token')) {
     return '/login'
   }
 })

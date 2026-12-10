@@ -46,6 +46,20 @@ async function genSummary() {
   }
 }
 
+async function exportMine(kind) {
+  try {
+    const blob = await api.get('/analytics/export', {
+      params: { kind, scope: 'mine', days: days.value }, responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${kind}_我的_${days.value}天.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) { /* 导出失败静默 */ }
+}
+
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
@@ -97,6 +111,8 @@ onMounted(load)
         <option :value="90">近 90 天</option>
       </select>
       <button @click="load" :disabled="loading">{{ loading ? '加载中' : '刷新' }}</button>
+      <button @click="exportMine('orders')">导出运单</button>
+      <button @click="exportMine('pays')">导出支付</button>
     </div>
 
     <div v-if="error" class="err">{{ error }}</div>
@@ -117,6 +133,14 @@ onMounted(load)
       <div class="card">
         <div class="t">运单与消费趋势 <small>近 {{ days }} 天</small></div>
         <TrendChart :trend="mine.trend" />
+      </div>
+
+      <div class="card">
+        <div class="t">环比上期 <small>本期 {{ days }} 天 vs 上一等长周期</small></div>
+        <div class="cmp">
+          <div><span>我的运单</span><b>{{ mine.comparison.orders.cur }}</b><small>上期 {{ mine.comparison.orders.prev }}</small></div>
+          <div><span>消费金额</span><b>¥{{ mine.comparison.amount.cur }}</b><small>上期 ¥{{ mine.comparison.amount.prev }}</small></div>
+        </div>
       </div>
 
       <div class="card">
@@ -190,6 +214,14 @@ onMounted(load)
         <Rank :items="plat.branch_rank.map(x => ({ label: x.name, value: x.orders }))" />
       </div>
 
+      <div class="card">
+        <div class="t">运营预警 <small>系统自动巡检</small></div>
+        <div v-for="(a, i) in plat.alerts.items" :key="i" class="alert" :class="a.level">
+          <span class="lvl">{{ a.level === 'high' ? '高' : a.level === 'medium' ? '中' : '低' }}</span>
+          <div><b>{{ a.title }}</b><small>{{ a.detail }}</small></div>
+        </div>
+      </div>
+
       <div class="card note">
         空闲司机 {{ plat.kpi['空闲司机'] }} 名、在途车辆 {{ plat.kpi['在途车辆'] }} 辆。
         车辆位置按运输进度估算，不是司机手机的真实 GPS。
@@ -230,6 +262,19 @@ onMounted(load)
 .mini-row b { color: #2563eb; flex-shrink: 0; }
 .mini-row small { color: #9ca3af; flex-shrink: 0; font-size: 10px; }
 .note { font-size: 12px; color: #6b7280; line-height: 1.7; }
+.cmp { display: flex; gap: 10px; }
+.cmp > div { flex: 1; background: #f8faff; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 3px; }
+.cmp span { color: #9ca3af; font-size: 11px; }
+.cmp b { font-size: 20px; color: #2563eb; }
+.cmp small { color: #9ca3af; font-size: 10px; }
+.alert { display: flex; gap: 8px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid #f3f4f6; }
+.alert:last-child { border-bottom: none; }
+.alert .lvl { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; }
+.alert.high .lvl { background: #dc2626; }
+.alert.medium .lvl { background: #d97706; }
+.alert.low .lvl { background: #0d9488; }
+.alert b { font-size: 13px; display: block; }
+.alert small { color: #9ca3af; font-size: 11px; line-height: 1.5; }
 .ai-card .m-btn { width: 100%; }
 .md { margin-top: 12px; font-size: 13px; line-height: 1.7; }
 .md h4 { font-size: 14px; color: #2563eb; margin: 10px 0 5px; }

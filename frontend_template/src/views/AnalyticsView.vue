@@ -22,6 +22,9 @@ const TABS = [
   { key: 'capacity', label: '运力' },
   { key: 'users', label: '用户' },
   { key: 'goods', label: '商品' },
+  { key: 'customer', label: '客户价值' },
+  { key: 'compare', label: '周期对比' },
+  { key: 'alerts', label: '异常预警' },
 ]
 
 async function load() {
@@ -48,6 +51,24 @@ async function genSummary() {
     summaryLoading.value = false
   }
 }
+
+async function exportCsv(kind) {
+  try {
+    const blob = await api.get(`/analytics/export`, {
+      params: { kind, scope: 'platform', days: days.value }, responseType: 'blob',
+    })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${kind}_${days.value}天.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    alert('导出失败：' + (e.message || '未知错误'))
+  }
+}
+
+function pctClass(v) { return v > 0 ? 'up' : v < 0 ? 'down' : '' }
 
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -100,6 +121,8 @@ onMounted(load)
           <option :value="90">近 90 天</option>
         </select>
         <button class="btn" @click="load" :disabled="loading">{{ loading ? '加载中…' : '刷新' }}</button>
+        <button class="btn" @click="exportCsv('orders')">导出运单</button>
+        <button class="btn" @click="exportCsv('pays')">导出支付</button>
         <button class="btn primary" @click="genSummary" :disabled="summaryLoading">
           {{ summaryLoading ? 'AI 分析中…' : 'AI 生成分析总结' }}
         </button>
@@ -296,6 +319,91 @@ onMounted(load)
           </div>
         </div>
       </template>
+
+      <!-- ============ 客户价值 ============ -->
+      <template v-else-if="tab === 'customer'">
+        <div class="kpis">
+          <div v-for="k in ['用户总数','绑号用户','支付笔数','客单价']" :key="k" class="kpi">
+            <span>{{ k }}</span><b>{{ data.kpi[k] }}<i v-if="k === '客单价'">元</i></b>
+          </div>
+          <div class="kpi"><span>复购率</span><b>{{ data.customer_value.repeat_rate }}<i>%</i></b></div>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-title">客户分层 <span class="muted">RFM 简化模型</span></div>
+            <Donut :items="data.customer_value.segments" />
+            <div class="note"><p>高价值：消费≥100 或支付≥3 次；活跃：有运单/支付；沉睡：14 天以上未活跃；未下单：注册后无运单。</p></div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">客户价值明细 <span class="muted">按消费金额排序</span></div>
+            <table class="tbl-static">
+              <thead><tr><th>客户</th><th>运单</th><th>支付</th><th>消费额</th><th>分层</th></tr></thead>
+              <tbody>
+                <tr v-for="(c, i) in data.customer_value.top" :key="i">
+                  <td class="mono">{{ c.name }}</td><td>{{ c.orders }}</td><td>{{ c.pay }}</td>
+                  <td>¥{{ c.amount }}</td><td>{{ c.segment }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 周期对比 ============ -->
+      <template v-else-if="tab === 'compare'">
+        <div class="kpis">
+          <div v-for="b in data.comparison.bars" :key="b.label" class="kpi">
+            <span>{{ b.label }} · 本期 / 上期</span>
+            <b>{{ b.cur }} <i>/ {{ b.prev }}</i></b>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-title">环比变化 <span class="muted">本期 vs 上一等长周期</span></div>
+            <div class="rows">
+              <div v-for="b in data.comparison.bars" :key="b.label" class="row">
+                <span style="width:110px">{{ b.label }}</span>
+                <div class="track"><i :style="{ width: Math.min(Math.abs(b.cur) / Math.max(b.cur, b.prev, 1) * 100, 100) + '%' }"></i></div>
+                <b :class="pctClass(b.cur - b.prev)">{{ b.cur >= b.prev ? '+' : '' }}{{ b.cur - b.prev }}</b>
+              </div>
+            </div>
+            <div class="note"><p>对比口径：本期为近 {{ days }} 天，上期为之前等长的 {{ days }} 天，均按北京时间统计。</p></div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">核心指标涨跌幅</div>
+            <table class="tbl-static">
+              <thead><tr><th>指标</th><th>本期</th><th>上期</th><th>环比</th></tr></thead>
+              <tbody>
+                <tr><td>订单数</td><td>{{ data.comparison.orders.cur }}</td><td>{{ data.comparison.orders.prev }}</td>
+                  <td :class="pctClass(data.comparison.orders.pct)">{{ data.comparison.orders.pct >= 0 ? '+' : '' }}{{ data.comparison.orders.pct }}%</td></tr>
+                <tr><td>收入(元)</td><td>{{ data.comparison.amount.cur }}</td><td>{{ data.comparison.amount.prev }}</td>
+                  <td :class="pctClass(data.comparison.amount.pct)">{{ data.comparison.amount.pct >= 0 ? '+' : '' }}{{ data.comparison.amount.pct }}%</td></tr>
+                <tr><td>新增用户</td><td>{{ data.comparison.users.cur }}</td><td>{{ data.comparison.users.prev }}</td>
+                  <td :class="pctClass(data.comparison.users.pct)">{{ data.comparison.users.pct >= 0 ? '+' : '' }}{{ data.comparison.users.pct }}%</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </template>
+
+      <!-- ============ 异常预警 ============ -->
+      <template v-else-if="tab === 'alerts'">
+        <div class="kpis">
+          <div class="kpi"><span>预警总数</span><b>{{ data.alerts.count }}</b></div>
+          <div class="kpi"><span>高优先级</span><b>{{ data.alerts.high }}</b></div>
+          <div class="kpi"><span>取消率</span><b>{{ data.kpi['取消率'] }}<i>%</i></b></div>
+          <div class="kpi"><span>待审核</span><b>{{ data.kpi['待审核'] }}</b></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">需要处理的事项 <span class="muted">按优先级排序，系统自动巡检生成</span></div>
+          <div class="alerts">
+            <div v-for="(a, i) in data.alerts.items" :key="i" class="alert" :class="a.level">
+              <span class="badge">{{ a.level === 'high' ? '高' : a.level === 'medium' ? '中' : '低' }}</span>
+              <div><b>{{ a.title }}</b><p>{{ a.detail }}</p></div>
+            </div>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div class="foot muted">数据来自生产库实时查询；运单时间按 UTC 存储、显示时统一 +8 小时；车辆位置为按进度估算，不是真实 GPS。</div>
@@ -344,6 +452,16 @@ onMounted(load)
 .md .tbl table { border-collapse: collapse; font-size: 12px; }
 .md .tbl td { border: 1px solid var(--line); padding: 5px 8px; }
 .muted { color: var(--muted); font-size: 12px; font-weight: 400; }
+.up { color: #dc2626; }
+.down { color: #059669; }
+.alerts { display: flex; flex-direction: column; gap: 10px; }
+.alert { display: flex; gap: 12px; align-items: flex-start; padding: 11px 13px; border-radius: 9px; border: 1px solid var(--line); background: #fff; }
+.alert .badge { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.alert.high .badge { background: #dc2626; }
+.alert.medium .badge { background: #d97706; }
+.alert.low .badge { background: #0d9488; }
+.alert b { font-size: 13px; }
+.alert p { margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .foot { margin-top: 16px; font-size: 11px; text-align: center; }
 @media (max-width: 900px) {
   .grid-2 { grid-template-columns: 1fr; }

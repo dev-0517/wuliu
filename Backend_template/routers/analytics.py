@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """多维数据分析：平台全站与当前用户，均支持时间范围筛选。"""
+import csv
+import io
 import re
 from collections import Counter
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -67,6 +70,133 @@ def _trend(days: int, orders: list[Order], pays: list[Payment]) -> dict:
         "orders": [order_map.get(d, 0) for d in axis],
         "amounts": [round(pay_map.get(d, 0.0), 1) for d in axis],
     }
+
+
+def _period_bounds(days: int) -> tuple[datetime, datetime, datetime]:
+    """返回 (本期起, 上期起, 现在)，用于环比；时间按 UTC，展示时 +8。"""
+    now = datetime.utcnow()
+    return now - timedelta(days=days), now - timedelta(days=2 * days), now
+
+
+def _in_period(dt: datetime, start: datetime, end: datetime) -> bool:
+    return bool(dt and start <= dt < end)
+
+
+def _comparison(days: int, orders: list, pays: list, users: list) -> dict:
+    cur_s, prev_s, now = _period_bounds(days)
+    # 每个维度：本期 / 上期
+    def pair(rows, value_fn=lambda r: 1):
+        cur = sum(value_fn(r) for r in rows if _in_period(r.created_at, cur_s, now))
+        prev = sum(value_fn(r) for r in rows if _in_period(r.created_at, prev_s, cur_s))
+        return round(cur, 2), round(prev, 2)
+
+    o_cur, o_prev = pair(orders)
+    a_cur, a_prev = pair(pays, lambda p: float(p.amount or 0))
+    u_cur, u_prev = pair(users)
+
+    def pct(cur, prev):
+        if prev == 0:
+            return 100.0 if cur > 0 else 0.0
+        return round((cur - prev) / prev * 100, 1)
+
+    return {
+        "days": days,
+        "orders": {"cur": o_cur, "prev": o_prev, "pct": pct(o_cur, o_prev)},
+        "amount": {"cur": a_cur, "prev": a_prev, "pct": pct(a_cur, a_prev)},
+        "users": {"cur": u_cur, "prev": u_prev, "pct": pct(u_cur, u_prev)},
+        "bars": [
+            {"label": "订单数", "cur": o_cur, "prev": o_prev},
+            {"label": "收入(元)", "cur": a_cur, "prev": a_prev},
+            {"label": "新增用户", "cur": u_cur, "prev": u_prev},
+        ],
+    }
+
+
+def _customer_value(users: list, pays: list, orders: list) -> dict:
+    """按手机号/账号归并消费，做 RFM 简化分层：新客/活跃/沉睡/高价值。"""
+    name_by_id = {u.id: (getattr(u, "bound_phone", "") or u.username or f"uid{u.id}") for u in users}
+    spend = Counter()
+    pay_cnt = Counter()
+    for p in pays:
+        who = name_by_id.get(p.user_id, "")
+        if who:
+            spend[who] += float(p.amount or 0)
+            pay_cnt[who] += 1
+    ord_cnt = Counter()
+    for o in orders:
+        for ph in (getattr(o, "sender_phone", ""), getattr(o, "receiver_phone", "")):
+            if ph:
+                ord_cnt[ph] += 1
+                break
+
+    now = datetime.utcnow()
+    segments = Counter()
+    detail = []
+    for u in users:
+        who = name_by_id.get(u.id, "")
+        amount = round(spend.get(who, 0.0), 2)
+        pc, oc = pay_cnt.get(who, 0), ord_cnt.get(who, 0)
+        last = getattr(u, "created_at", None)
+        dormant = bool(last and (now - last).days > 14)
+        if amount >= 100 or pc >= 3:
+            seg = "高价值"
+        elif oc == 0 and pc == 0:
+            seg = "未下单"
+        elif dormant:
+            seg = "沉睡"
+        elif pc >= 1 or oc >= 1:
+            seg = "活跃"
+        else:
+            seg = "普通"
+        segments[seg] += 1
+        detail.append({"name": who, "orders": oc, "pay": pc,
+                       "amount": amount, "segment": seg})
+    detail.sort(key=lambda x: (-x["amount"], -x["orders"]))
+    return {
+        "segments": [{"label": k, "value": v} for k, v in segments.most_common()],
+        "top": detail[:12],
+        "repeat_rate": round(sum(1 for d in detail if d["pay"] >= 2) / len(detail) * 100, 1) if detail else 0,
+    }
+
+
+def _alerts(orders: list, pays: list, users: list, vehicles: list, drivers: list,
+            status: dict, recent_orders: list) -> dict:
+    """异常预警：把需要人工关注的情况转成带等级的清单。"""
+    items = []
+
+    def add(level, title, detail):
+        items.append({"level": level, "title": title, "detail": detail})
+
+    total = len(orders) or 1
+    cancel_rate = status.get("cancelled", 0) / total * 100
+    if cancel_rate >= 40:
+        add("high", "取消率偏高", f"已取消 {status.get('cancelled',0)} 单，占 {round(cancel_rate,1)}%，建议核查测试单与超时规则")
+    if status.get("exception", 0) > 0:
+        add("high", "存在异常运单", f"{status['exception']} 单处于异常状态，需人工介入处理")
+    pending_pay = sum(1 for p in pays if p.status == "paid")
+    if pending_pay > 0:
+        add("medium", "支付待审核积压", f"{pending_pay} 笔支付等待核验，自动审核仅覆盖验签通过的记录")
+    pending_order = sum(1 for o in orders if o.status == "pending")
+    if pending_order > 0:
+        add("medium", "待揽收订单", f"{pending_order} 单尚未揽收，超时 10 分钟未支付会自动取消")
+    idle_d = sum(1 for d in drivers if getattr(d, "status", "") == "available")
+    idle_v = sum(1 for v in vehicles if getattr(v, "status", "") == "idle")
+    if status.get("transit", 0) > 0 and idle_d == 0:
+        add("high", "司机运力耗尽", f"{status['transit']} 单在途、空闲司机 0 名，新单将超负荷派发")
+    if idle_v == 0 and vehicles:
+        add("medium", "车辆运力紧张", f"空闲车辆 0 辆，建议及时安排签收释放运力")
+    disabled = sum(1 for u in users if getattr(u, "active", 1) == 0)
+    if disabled > 0:
+        add("low", "停用账号", f"{disabled} 个账号处于黑名单/停用状态，可在用户管理中查看")
+    test_orders = sum(1 for o in recent_orders if (getattr(o, "to", "") or "").strip() in ("1", "测试地址"))
+    if test_orders > 0:
+        add("low", "测试数据未清理", f"近期有 {test_orders} 笔测试地址运单，影响取消率等真实指标")
+    if not items:
+        add("low", "各项指标正常", "暂未发现需要人工处理的异常")
+    rank = {"high": 0, "medium": 1, "low": 2}
+    items.sort(key=lambda x: rank.get(x["level"], 3))
+    return {"items": items, "count": len(items),
+            "high": sum(1 for x in items if x["level"] == "high")}
 
 
 @router.get("/overview")
@@ -173,6 +303,10 @@ def overview(days: int = Query(14, ge=1, le=180),
             "source": "系统自动" if getattr(p, "review_source", "manual") == "system" else "人工",
             "time": _bj_day(p.created_at),
         } for p in sorted(pays, key=lambda p: p.created_at or datetime.min, reverse=True)[:12]],
+        "comparison": _comparison(days, orders, pays, users),
+        "customer_value": _customer_value(users, pays, orders),
+        "alerts": _alerts(orders, pays, users, vehicles, drivers, status,
+                          [{"to": o.receiver_address} for o in orders]),
     }
 
 
@@ -222,7 +356,57 @@ def mine(days: int = Query(14, ge=1, le=180),
             "amount": float(p.amount or 0), "method": "支付宝" if p.method == "alipay" else "微信",
             "status": p.status, "time": _bj_day(p.created_at),
         } for p in sorted(pays, key=lambda p: p.created_at or datetime.min, reverse=True)[:10]],
+        "comparison": _comparison(days, orders, pays, []),
     }
+
+
+@router.get("/export")
+def export(kind: str = Query("orders"), scope: str = Query("platform"),
+           days: int = Query(30, ge=1, le=180),
+           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """CSV 导出：kind=orders|pays，scope=platform|mine。带 BOM，Excel 直接打开不乱码。"""
+    start = datetime.utcnow() - timedelta(days=days)
+    in_range = lambda r: r.created_at and r.created_at >= start
+
+    if scope == "mine":
+        phones = {user.username, getattr(user, "bound_phone", "")} - {""}
+        conds = [or_(Order.sender_phone == p, Order.receiver_phone == p) for p in phones]
+        orders = db.scalars(select(Order).where(or_(*conds))).all() if conds else []
+        pays = db.scalars(select(Payment).where(Payment.user_id == user.id)).all()
+    else:
+        orders = db.scalars(select(Order)).all()
+        pays = db.scalars(select(Payment)).all()
+    orders = [o for o in orders if in_range(o)]
+    pays = [p for p in pays if in_range(p)]
+
+    buf = io.StringIO()
+    buf.write("\ufeff")  # UTF-8 BOM
+    w = csv.writer(buf)
+    if kind == "orders":
+        w.writerow(["运单号", "商品", "状态", "重量kg", "寄件人", "寄件电话", "收件人", "收件地址", "币种金额", "下单时间(北京)"])
+        for o in sorted(orders, key=lambda o: o.created_at or datetime.min, reverse=True):
+            amount = ""
+            if o.remark:
+                m = re.search(r"¥?(\d+(?:\.\d+)?)", o.remark or "")
+                amount = m.group(1) if m else ""
+            w.writerow([o.order_no, o.goods, LABEL.get(o.status, o.status), o.weight_kg,
+                        o.sender_name, o.sender_phone, o.receiver_name, o.receiver_address,
+                        amount, (o.created_at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M") if o.created_at else ""])
+        filename = f"orders_{scope}_{days}d.csv"
+    elif kind == "pays":
+        w.writerow(["单号", "金额", "支付方式", "状态", "审核来源", "核验说明", "支付时间(北京)"])
+        for p in sorted(pays, key=lambda p: p.created_at or datetime.min, reverse=True):
+            o = db.get(Order, p.order_id)
+            w.writerow([o.order_no if o else "", p.amount, "支付宝" if p.method == "alipay" else "微信",
+                        p.status, "系统自动" if getattr(p, "review_source", "manual") == "system" else "人工",
+                        getattr(p, "review_note", "") or "",
+                        (p.created_at + timedelta(hours=8)).strftime("%Y-%m-%d %H:%M") if p.created_at else ""])
+        filename = f"payments_{scope}_{days}d.csv"
+    else:
+        raise HTTPException(400, "kind 仅支持 orders 或 pays")
+
+    return Response(content=buf.getvalue().encode("utf-8"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 class SummaryIn(BaseModel):

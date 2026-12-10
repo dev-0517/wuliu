@@ -46,6 +46,8 @@ class PhoneLoginIn(BaseModel):
 class QrCreateOut(BaseModel):
     uuid: str
     expire_in: int
+    qr: str = ""          # 真二维码 PNG 的 data URL
+    confirm_url: str = ""  # 二维码内容：手机端确认页链接
 
 
 class QrPollOut(BaseModel):

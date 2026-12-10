@@ -1,9 +1,10 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import api from '../api'
 
 const router = useRouter()
+const route = useRoute()
 const phone = ref('')
 const code = ref('')
 const hint = ref('')
@@ -38,86 +39,10 @@ async function login() {
 function saveAndGo(data) {
   localStorage.setItem('app_token', data.token)
   localStorage.setItem('app_user', JSON.stringify(data.user))
-  router.replace('/')
+  const redirect = route.query.redirect
+  router.replace(typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/')
 }
 
-// ---------- 扫码登录（演示模式） ----------
-const qrModal = ref(false)
-const qrType = ref('wechat')
-const qrStatus = ref('loading')
-const qrId = ref('')
-let pollTimer = null
-
-function mulberry32(seed) {
-  return function () {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function drawQr(canvasEl, seed) {
-  const N = 25, cell = 7
-  canvasEl.width = canvasEl.height = N * cell
-  const ctx = canvasEl.getContext('2d')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvasEl.width, canvasEl.height)
-  const rand = mulberry32(seed)
-  const inFinder = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= N - 7) || (r >= N - 7 && c < 7)
-  ctx.fillStyle = qrType.value === 'wechat' ? '#07c160' : '#12b7f5'
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (!inFinder(r, c) && rand() < 0.45) ctx.fillRect(c * cell, r * cell, cell - 1, cell - 1)
-  }
-  const finder = (ox, oy) => {
-    ctx.fillStyle = '#111'
-    ctx.fillRect(ox * cell, oy * cell, 7 * cell, 7 * cell)
-    ctx.fillStyle = '#fff'
-    ctx.fillRect((ox + 1) * cell, (oy + 1) * cell, 5 * cell, 5 * cell)
-    ctx.fillStyle = '#111'
-    ctx.fillRect((ox + 2) * cell, (oy + 2) * cell, 3 * cell, 3 * cell)
-  }
-  finder(0, 0); finder(0, N - 7); finder(N - 7, 0)
-}
-
-async function openQr(type) {
-  qrType.value = type
-  qrStatus.value = 'loading'
-  qrModal.value = true
-  try {
-    const data = await api.post('/auth/qr/create', {})
-    qrId.value = data.uuid
-    qrStatus.value = 'waiting'
-    drawQr(document.getElementById('qr-canvas'), parseInt(data.uuid.slice(0, 8), 16))
-    clearInterval(pollTimer)
-    pollTimer = setInterval(async () => {
-      if (qrStatus.value !== 'waiting') return
-      try {
-        const s = await api.get(`/auth/qr/poll?uuid=${data.uuid}`)
-        if (s.status === 'confirmed') {
-          qrStatus.value = 'confirmed'
-          clearInterval(pollTimer)
-          saveAndGo(s)
-          setTimeout(() => qrModal.value = false, 400)
-        } else if (s.status === 'expired') {
-          qrStatus.value = 'expired'
-          clearInterval(pollTimer)
-        }
-      } catch { /* 下轮重试 */ }
-    }, 2000)
-  } catch { qrStatus.value = 'expired' }
-}
-
-async function mockScan() {
-  if (qrStatus.value !== 'waiting') return
-  try {
-    const data = await api.post(`/auth/qr/confirm?uuid=${qrId.value}`, {})
-    qrStatus.value = 'confirmed'
-    clearInterval(pollTimer)
-    saveAndGo(data)
-    setTimeout(() => qrModal.value = false, 400)
-  } catch { qrStatus.value = 'expired' }
-}
 </script>
 
 <template>
@@ -154,26 +79,9 @@ async function mockScan() {
           <p v-if="hint" class="hint">{{ hint }}</p>
           <button class="primary" @click="login">登录 / 自动注册</button>
           <p class="signup">没有账号？直接输入手机号即可注册</p>
-
-          <div class="divider"><span>其他方式登录</span></div>
-          <div class="oauth">
-            <span class="ico wechat" @click="openQr('wechat')">微信</span>
-            <span class="ico qq" @click="openQr('qq')">QQ</span>
-          </div>
+          <p class="scan-hint">在电脑端管理后台选择「扫码登录」后，用本 APP 扫码即可快速登录</p>
         </div>
       </section>
-    </div>
-
-    <div v-if="qrModal" class="mask" @click.self="qrModal = false; clearInterval(pollTimer)">
-      <div class="qr-card">
-        <h3>{{ qrType === 'wechat' ? '微信扫码登录' : 'QQ 扫码登录' }}</h3>
-        <canvas id="qr-canvas" v-show="qrStatus === 'waiting'"></canvas>
-        <div v-if="qrStatus === 'loading'" class="st">生成中…</div>
-        <div v-if="qrStatus === 'confirmed'" class="st ok">✓ 登录成功</div>
-        <div v-if="qrStatus === 'expired'" class="st">二维码已过期</div>
-        <p class="demo">演示环境：点击下方按钮模拟手机扫码</p>
-        <button class="primary" :disabled="qrStatus !== 'waiting'" @click="mockScan">模拟扫码登录</button>
-      </div>
     </div>
   </div>
 </template>
@@ -246,27 +154,7 @@ async function mockScan() {
 .primary:hover { background: #1d4ed8; }
 .primary:disabled { opacity: .55; }
 .signup { text-align: center; font-size: 12px; color: #64748b; margin-top: 14px; }
-.divider {
-  display: flex; align-items: center; gap: 12px;
-  margin: 28px 0 20px; color: #94a3b8; font-size: 12px;
-}
-.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e5e9f0; }
-.oauth { display: flex; justify-content: center; gap: 32px; }
-.ico {
-  width: 40px; height: 40px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 13px; font-weight: 600;
-}
-.ico.wechat { background: #07c160; }
-.ico.qq { background: #12b7f5; }
-
-.mask { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; }
-.qr-card { width: min(300px, 86vw); background: #fff; border-radius: 14px; padding: 20px; text-align: center; }
-.qr-card h3 { font-size: 16px; margin-bottom: 14px; }
-.qr-card canvas { width: 180px; height: 180px; }
-.st { color: #6b7280; font-size: 13px; padding: 20px 0; }
-.st.ok { color: #059669; font-weight: 600; }
-.demo { font-size: 12px; color: #d97706; margin: 10px 0; }
+.scan-hint { margin-top: 22px; padding: 11px 12px; background: #f1f5ff; border-radius: 9px; text-align: center; font-size: 12px; color: #64748b; line-height: 1.6; }
 
 /* ---------- 手机端：上半屏图片 + 下方上滑式表单卡片 ---------- */
 @media (max-width: 760px) {
@@ -317,7 +205,6 @@ async function mockScan() {
   .sms { width: 108px; height: 48px; font-size: 13px; border-radius: 10px; }
   .primary { height: 48px; border-radius: 10px; font-size: 16px; }
   .signup { margin-top: 12px; }
-  .divider { margin: 22px 0 18px; }
-  .ico { width: 44px; height: 44px; font-size: 14px; }
+  .scan-hint { margin-top: 16px; }
 }
 </style>
