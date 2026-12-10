@@ -223,7 +223,7 @@ const markers = [
       <p class="globe-tip">拖拽旋转 · 滚轮 / 双指缩放</p>
     </div>
 
-    <h1 class="login-title">智能智慧物流全球通</h1>
+    <h1 class="login-title">AI123智能智慧物流全球通</h1>
 
     <div class="login-card">
       <!-- 登录方式 Tab -->
