@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """支付审核：到账凭证可靠的订单自动通过，异常/无凭证记录保留人工处理。"""
+import random
 import re
 from datetime import timedelta
 
@@ -46,23 +47,21 @@ def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: 
     if not getattr(order, "pickup_code", ""):
         import random
         order.pickup_code = "".join(random.choices("0123456789", k=6))
-    # 自动派单：优先空闲司机/车辆；演示数据全部在途时也可继续接单
+    # 自动派单：在所有可接单司机/车辆中随机选择，避免固定派给同一人
     if not order.driver_id:
-        driver = db.scalar(select(Driver).where(Driver.status == "available")
-                           .order_by(Driver.id).with_for_update())
-        if not driver:
-            driver = db.scalar(select(Driver).where(Driver.status != "rest")
-                               .order_by(Driver.id).with_for_update())
-        if driver:
+        pool = db.scalars(select(Driver).where(Driver.status == "available").with_for_update()).all()
+        if not pool:
+            pool = db.scalars(select(Driver).where(Driver.status != "rest").with_for_update()).all()
+        if pool:
+            driver = random.choice(pool)
             driver.status = "driving"
             order.driver_id = driver.id
     if not order.vehicle_id:
-        car = db.scalar(select(Vehicle).where(Vehicle.status == "idle")
-                        .order_by(Vehicle.id).with_for_update())
-        if not car:
-            car = db.scalar(select(Vehicle).where(Vehicle.status != "maintenance")
-                            .order_by(Vehicle.id).with_for_update())
-        if car:
+        pool = db.scalars(select(Vehicle).where(Vehicle.status == "idle").with_for_update()).all()
+        if not pool:
+            pool = db.scalars(select(Vehicle).where(Vehicle.status != "maintenance").with_for_update()).all()
+        if pool:
+            car = random.choice(pool)
             car.status = "transit"
             order.vehicle_id = car.id
     db.add(Track(order_id=order.id, status="picked",
