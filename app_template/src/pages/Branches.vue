@@ -3,6 +3,7 @@ import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 import { geocode, loadAmap } from '../amap'
+import { readLoc } from '../geo'
 import SwitchBar from '../components/SwitchBar.vue'
 
 const groupItems = [
@@ -13,9 +14,11 @@ const groupItems = [
 const route = useRoute()
 const router = useRouter()
 const list = ref([])
-const pos = ref([120.15, 30.28])          // 当前位置 [lng, lat]（高德坐标）
+// 初始用首页保存的实时坐标，避免先闪回默认杭州；随后 locate() 再刷新
+const savedLoc = readLoc()
+const pos = ref(savedLoc && validCN(savedLoc.lng, savedLoc.lat) ? [savedLoc.lng, savedLoc.lat] : [120.15, 30.28])
 const loc = ref({ source: '定位中…', accuracy: 0, time: '' })
-const city = ref('')
+const city = ref(savedLoc?.city || '')
 const active = ref(null)
 const toast = ref('')
 const mapReady = ref(false)
