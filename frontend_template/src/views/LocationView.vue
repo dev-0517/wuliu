@@ -29,7 +29,7 @@ function loadAmap(key, code) {
   window._AMapSecurityConfig = { securityJsCode: code }
   return new Promise((resolve, reject) => {
     const s = document.createElement('script')
-    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geocoder,AMap.Geolocation`
+    s.src = `https://webapi.amap.com/maps?v=2.0&key=${encodeURIComponent(key)}&plugin=AMap.Geocoder,AMap.Geolocation,AMap.PlaceSearch`
     s.onload = () => (window.AMap ? resolve() : reject(new Error('高德地图加载失败')))
     s.onerror = () => reject(new Error('高德地图加载失败，请检查网络'))
     document.head.appendChild(s)
@@ -60,17 +60,64 @@ function setPoint(lng, lat, address = '') {
   }
 }
 
-// 地址 -> 经纬度
-function searchAddress() {
-  if (!addrQuery.value.trim()) { err.value = '请输入地址'; return }
-  err.value = ''
-  geocoder.getLocation(addrQuery.value.trim(), (status, res) => {
-    if (status === 'complete' && res.geocodes?.length) {
-      const loc = res.geocodes[0].location
-      setPoint(loc.lng, loc.lat, res.geocodes[0].formattedAddress)
-      result.value = `「${addrQuery.value.trim()}」→ 经度 ${loc.lng.toFixed(6)}，纬度 ${loc.lat.toFixed(6)}`
-    } else err.value = '未找到该地址，请换个关键词'
+// 地址 -> 经纬度：地理编码 + POI 搜索多级兜底（学校/园区等兴趣点用 POI 更准）
+function geocodeOnce(text, city) {
+  return new Promise(resolve => {
+    new window.AMap.Geocoder({ city: city || '', citylimit: false }).getLocation(text, (status, res) => {
+      const g = status === 'complete' && res.geocodes?.[0]
+      resolve(g?.location ? { lng: g.location.lng, lat: g.location.lat, address: g.formattedAddress || text } : null)
+    })
   })
+}
+
+function poiOnce(text, city) {
+  return new Promise(resolve => {
+    new window.AMap.PlaceSearch({ city: city || '', pageSize: 5, extensions: 'base' })
+      .search(text, (status, res) => {
+        const p = status === 'complete' && res.poiList?.pois?.[0]
+        resolve(p?.location ? { lng: p.location.lng, lat: p.location.lat, address: p.address || p.name, name: p.name } : null)
+      })
+  })
+}
+
+// 拆出多个查询词：完整地址 → 去掉省市前缀 → 区以下部分 → 末尾兴趣点
+function addressVariants(q, city) {
+  const list = [q]
+  const noCity = city ? q.replace(new RegExp('.*?' + city + '市'), '') : ''
+  if (noCity && noCity !== q) list.push(noCity)
+  const afterDistrict = q.replace(/^.*?[区县]/, '')
+  if (afterDistrict && afterDistrict !== q) list.push(afterDistrict)
+  if (q.length > 6) list.push(q.slice(-6))
+  return [...new Set(list.filter(Boolean))]
+}
+
+function applyFound(found, from) {
+  setPoint(found.lng, found.lat, found.address)
+  result.value = `「${addrQuery.value.trim()}」→ 经度 ${found.lng.toFixed(6)}，纬度 ${found.lat.toFixed(6)}（${from}）`
+}
+
+async function searchAddress() {
+  const q = addrQuery.value.trim()
+  if (!q) { err.value = '请输入地址'; return }
+  err.value = ''
+  const city = (q.match(/([\u4e00-\u9fa5]{2,6})市/) || [])[1] || ''
+  const variants = addressVariants(q, city)
+
+  // 先按完整地址做结构化地理编码
+  const full = await geocodeOnce(q, city)
+  if (full) { applyFound(full, '地址解析'); return }
+
+  // 再用 POI 搜索：河北科技大学、园区、车站这类名称定位更精确
+  for (const v of variants) {
+    const found = await poiOnce(v, city)
+    if (found) { applyFound(found, `地点搜索：${found.name || v}`); return }
+  }
+  // 最后用缩短后的地址再试地理编码
+  for (const v of variants.slice(1)) {
+    const found = await geocodeOnce(v, city)
+    if (found) { applyFound(found, '简化地址解析'); return }
+  }
+  err.value = '未找到该地址，请尝试更短的关键词（如“河北科技大学”）'
 }
 
 // 经纬度 -> 地址
