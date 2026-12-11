@@ -90,8 +90,12 @@ async function openQr() {
   } catch (e) { toastMsg(e.message); showQr.value = false }
 }
 
+const points = ref(0)
+const noticeUnread = ref(0)
 async function load() {
   try { profile.value = await api.get('/mobile/profile'); loadAlbum() } catch { /* 401 已拦截 */ }
+  try { points.value = (await api.get('/points')).balance ?? 0 } catch { /* 静默 */ }
+  try { noticeUnread.value = (await api.get('/notifications')).unread ?? 0 } catch { /* 静默 */ }
 }
 onMounted(load)
 
@@ -208,6 +212,8 @@ function toastMsg(msg) {
       <span class="arrow">扫码加我聊天 ›</span>
     </div>
 
+    <div class="card row" @click="router.push('/notifications')"><span>🔔</span><b>消息通知</b><span class="arrow">{{ noticeUnread ? noticeUnread + ' 条未读 ›' : '查看通知 ›' }}</span></div>
+    <div class="card row" @click="router.push('/points')"><span>🎁</span><b>我的积分</b><span class="arrow">{{ points }} 分 ›</span></div>
     <div class="card row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
     <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>

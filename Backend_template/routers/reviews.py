@@ -119,6 +119,12 @@ def create_review(payload: dict, user: User = Depends(current_user), db: Session
     rec = Review(order_id=order.id, user_id=user.id, target_type=target_type,
                  target_id=target_id, rating=rating, content=content)
     db.add(rec)
+    # 评价送积分（失败不影响评价）
+    try:
+        from routers.features import grant_points
+        grant_points(db, user.id, 10, f"评价{target_type} +10积分")
+    except Exception:
+        pass
     db.commit()
     db.refresh(rec)
-    return {"ok": True, "review": _review_out(rec, db)}
+    return {"ok": True, "review": _review_out(rec, db), "points": getattr(user, "points", 0)}

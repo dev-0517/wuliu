@@ -10,6 +10,7 @@ import models  # noqa: F401  确保模型注册到 metadata
 from config import CORS_ORIGINS
 from db import Base, SessionLocal, engine
 from routers import ai, album, analytics, auth, chat, map as map_router, mobile, orders, resources, reviews, stats
+from realtime import router as realtime_router
 from seed import ensure_extra_fleet, seed
 
 
@@ -92,8 +93,10 @@ app.include_router(mobile.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(album.router, prefix="/api")
 app.include_router(reviews.router, prefix="/api")
-from routers import payments
+from routers import payments, features
 app.include_router(payments.router, prefix="/api")
+app.include_router(realtime_router, prefix="/api")
+app.include_router(features.router, prefix="/api")
 
 
 @app.get("/api/health")

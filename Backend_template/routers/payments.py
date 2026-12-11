@@ -63,6 +63,16 @@ def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: 
     db.add(Track(order_id=order.id, status="transit",
                  location=f"{city_from} → {city_to}",
                  note=f"系统已随机定位车辆开始配送，预计 {eta['eta_time']} 送达（剩余约 {eta['remain_km']} km）"))
+    # 通知用户 + 下单送积分（失败不影响审核主流程）
+    try:
+        from routers.features import _notice, grant_points
+        uid = rec.user_id
+        if uid:
+            _notice(db, uid, "order", "支付已确认，正在派发",
+                    f"订单 {order.order_no} 已确认收款，货物已揽收并开始配送", order_id=order.id)
+            grant_points(db, uid, int(float(rec.amount or 0)), f"商城下单 {order.order_no} 消费送积分")
+    except Exception:
+        pass
 
 
 def auto_review_one(db: Session, rec: Payment) -> tuple[bool, str]:

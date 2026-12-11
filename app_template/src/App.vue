@@ -2,10 +2,12 @@
 import { useRoute } from 'vue-router'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import api from './api'
+import { connect, disconnect, onEvent, enableNotify } from './realtime'
 
 const route = useRoute()
 const unread = ref(0)
 let unreadTimer = null
+let offEvent = null
 async function loadUnread() {
   try {
     const [rows, reqs, agent] = await Promise.all([
@@ -19,12 +21,23 @@ async function loadUnread() {
 }
 onMounted(() => {
   loadUnread()
-  unreadTimer = setInterval(loadUnread, 3000)
-  window.addEventListener('ai-read', loadUnread)  // AI 页标记客服已读后立即刷新角标
+  unreadTimer = setInterval(loadUnread, 8000)  // WebSocket 为主，轮询降频兜底
+  window.addEventListener('ai-read', loadUnread)
+  // 实时事件：收到即刷新角标，并通知页面（聊天/客服/订单页据此拉取最新数据）
+  offEvent = onEvent((p) => {
+    if (['chat', 'agent', 'unread', 'notice'].includes(p.event)) loadUnread()
+    window.dispatchEvent(new CustomEvent('realtime', { detail: p }))
+  })
+  if (localStorage.getItem('app_token')) {
+    connect()
+    enableNotify()  // 申请浏览器通知权限（用户拒绝则静默降级）
+  }
 })
 onUnmounted(() => {
   clearInterval(unreadTimer)
   window.removeEventListener('ai-read', loadUnread)
+  if (offEvent) offEvent()
+  disconnect()
 })
 // 7 项合并为 5 项：消息(含AI助手)、网点(含商城)。组内子页用顶部切换条跳转，路由保持不变。
 const tabs = [

@@ -2,6 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api'
 import SwitchBar from '../components/SwitchBar.vue'
+import { onEvent } from '../realtime'
 
 const groupItems = [
   { label: '消息', ico: '💬', path: '/chat' },
@@ -17,6 +18,11 @@ const streaming = ref(false)    // 当前是否正在流式输出
 const customChips = ref([])
 const humanMode = ref(false)    // 是否已转人工客服
 let pollTimer = null            // 人工模式下轮询客服回复
+const agentOnline = ref(true)   // 客服在线状态
+const agentNotice = ref('')     // 客服状态提示语
+const ocrBusy = ref(false)      // 拍单识别中
+const ocrInput = ref(null)      // 拍照 input
+let offRealtime = null          // 实时事件取消订阅
 
 // 本地兜底：云端历史不可用时仍能保留对话
 function storageKey() {
@@ -59,8 +65,24 @@ onMounted(async () => {
   } catch { /* 未登录或云端不可用，沿用本地 */ }
   markRead()   // 进入 AI 页即视为已读客服回复
   startPoll()
+  loadAgentStatus()
+  // 实时事件：客服回复/通知到达立即拉取，不必等轮询
+  offRealtime = onEvent((p) => {
+    if (['agent', 'unread'].includes(p.event)) { pollAgentReplies(); markRead() }
+  })
 })
-onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
+  if (offRealtime) offRealtime()
+})
+
+async function loadAgentStatus() {
+  try {
+    const s = await api.get('/agent/status')
+    agentOnline.value = !!s.online
+    agentNotice.value = s.notice || ''
+  } catch { /* 静默 */ }
+}
 
 // 标记客服回复已读并刷新全局消息角标
 async function markRead() {
@@ -286,6 +308,44 @@ async function sendFeedback(m, rating) {
   try { await api.post('/ai/feedback', null, { params: { message_id: m.id, rating } }) } catch { /* ignore */ }
 }
 
+// 客服满意度评价（人工回复气泡下方）
+async function rateAgent(m, rating) {
+  if (!m.id) return
+  m.agentRating = rating
+  try { await api.post('/agent/rate', { message_id: m.id, rating, tags: '' }) } catch { /* ignore */ }
+}
+
+// AI 拍单识别：拍照 → 视觉模型识别单号 → 匹配真实运单
+function pickWaybill() { ocrInput.value?.click() }
+async function onWaybillChange(e) {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f) return
+  ocrBusy.value = true
+  messages.value.push({ role: 'user', content: '[拍照识别快递单]' , time: now() })
+  await nextTick(); scrollBottom()
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(r.result)
+      r.onerror = reject
+      r.readAsDataURL(f)
+    })
+    const d = await api.post('/ai/ocr', { image: dataUrl }, { timeout: 90000 })
+    let answer = d.message || '识别完成'
+    if (d.matched) {
+      answer = `识别到单号 **${d.waybill_no}**\n\n- 状态：${d.matched.status}\n- 货物：${d.matched.goods || '—'}\n- 收货地址：${d.matched.receiver || '—'}`
+    }
+    messages.value.push({ role: 'ai', content: answer, time: now() })
+    if (voiceOn.value) speak(answer.replace(/[#*]/g, ''))
+  } catch (err) {
+    messages.value.push({ role: 'ai', content: `识别失败：${err.message}`, time: now() })
+  } finally {
+    ocrBusy.value = false
+    await nextTick(); scrollBottom()
+  }
+}
+
 // 语音输入：Web Speech API，不支持时静默降级为手动输入
 const listening = ref(false)
 const voiceOn = ref(true)   // 回答自动播报开关
@@ -334,6 +394,7 @@ function speak(text) {
     <div class="group-switch">
       <SwitchBar :items="groupItems" active="/ai" tone="solid" />
     </div>
+    <div v-if="!agentOnline" class="agent-status">🔴 {{ agentNotice || '客服当前不在线，请留言，我们会尽快回复' }}</div>
 
     <div ref="listEl" class="chat-list">
       <div v-if="!messages.length" class="welcome">
@@ -360,6 +421,10 @@ function speak(text) {
             <button :class="{ on: m.feedback === 'up' }" @click="sendFeedback(m, 'up')">▲ 有用</button>
             <button :class="{ on: m.feedback === 'down' }" @click="sendFeedback(m, 'down')">▼ 待改进</button>
           </div>
+          <div v-if="m.role === 'agent' && !streaming && m.id" class="fb agent-fb">
+            <span>评价本次服务：</span>
+            <button v-for="n in 5" :key="n" :class="{ on: m.agentRating === n }" @click="rateAgent(m, n)">{{ n }}★</button>
+          </div>
         </div>
         <span class="time">{{ m.time }}</span>
       </div>
@@ -371,10 +436,12 @@ function speak(text) {
     </div>
 
     <div class="chat-input">
+      <input ref="ocrInput" type="file" accept="image/*" capture="camera" style="display:none" @change="onWaybillChange" />
+      <button class="cam" :disabled="ocrBusy" @click="pickWaybill()" :title="ocrBusy ? '识别中…' : '拍照识别快递单'">{{ ocrBusy ? '⏳' : '📷' }}</button>
       <button v-if="SpeechRec" class="mic" :class="{ on: listening }" @click="toggleListen()"
               :title="listening ? '点击停止' : '点击说话'">{{ listening ? '⏹' : '🎤' }}</button>
       <input v-model="input" :placeholder="humanMode ? '给人工客服留言…' : '输入你的问题…'" @keyup.enter="ask()" />
-      <button :disabled="loading || !input.trim()" @click="ask()">发送</button>
+      <button :disabled="loading || ocrBusy || !input.trim()" @click="ask()">发送</button>
     </div>
   </div>
 </template>
@@ -414,6 +481,7 @@ function speak(text) {
   background: rgba(255,255,255,.18); color: #fff; font-size: 11px; white-space: nowrap; cursor: pointer;
 }
 .human-toggle.on { background: rgba(255,255,255,.9); color: #4f46e5; font-weight: 600; }
+.agent-status { margin: 8px 12px 0; padding: 8px 12px; background: #fef2f2; color: #dc2626; border-radius: 10px; font-size: 12px; }
 .group-switch { margin: -2px 12px 0; padding: 0 2px; }
 
 .chat-list {
@@ -438,9 +506,11 @@ function speak(text) {
 
 .msg { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 14px; }
 .bubble-wrap { max-width: 78%; }
-.fb { display: flex; gap: 6px; margin-top: 4px; }
+.fb { display: flex; gap: 6px; margin-top: 4px; align-items: center; }
 .fb button { border: none; background: transparent; color: #9ca3af; font-size: 11px; padding: 2px 4px; }
 .fb button.on { color: #4f46e5; font-weight: 600; }
+.agent-fb span { font-size: 11px; color: #9ca3af; }
+.chat-input .cam { border: 1px solid #e5e7eb; background: #fff; border-radius: 10px; width: 38px; font-size: 17px; }
 .msg.user { flex-direction: row-reverse; }
 .avatar {
   width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;

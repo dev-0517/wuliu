@@ -22,6 +22,7 @@ class User(Base):
     bound_phone: Mapped[str] = mapped_column(String(20), default="")       # 绑定手机号
     bound_wechat: Mapped[str] = mapped_column(String(80), default="")      # 绑定微信昵称
     bound_qq: Mapped[str] = mapped_column(String(80), default="")          # 绑定 QQ 昵称
+    points: Mapped[int] = mapped_column(Integer, default=0)                # 会员积分（下单/评价获得）
 
 
 class Branch(Base):
@@ -266,3 +267,73 @@ class AiAudit(Base):
     tokens: Mapped[int] = mapped_column(Integer, default=0)
     model: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Notification(Base):
+    """站内通知：订单状态变更、客服回复等主动提醒，APP 通知栏展示。"""
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    type: Mapped[str] = mapped_column(String(30), default="order")  # order / agent / system
+    title: Mapped[str] = mapped_column(String(100), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_read: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class AgentTemplate(Base):
+    """客服快捷回复模板：后台维护，客服一键插入。"""
+    __tablename__ = "agent_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(50), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class AgentRating(Base):
+    """客服满意度评价：用户对人工客服回复打分。"""
+    __tablename__ = "agent_ratings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(index=True)
+    message_id: Mapped[int] = mapped_column(index=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    rating: Mapped[int] = mapped_column(Integer, default=5)  # 1~5
+    tags: Mapped[str] = mapped_column(String(200), default="")  # 逗号分隔
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class PointLog(Base):
+    """积分流水：下单/评价获得，兑换消耗。"""
+    __tablename__ = "point_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    change: Mapped[int] = mapped_column(Integer, default=0)  # 正数获得 / 负数消耗
+    reason: Mapped[str] = mapped_column(String(100), default="")
+    balance: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class ErrorLog(Base):
+    """错误日志：线上异常汇总，供监控页展示（轻量，不接外部日志系统）。"""
+    __tablename__ = "error_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    level: Mapped[str] = mapped_column(String(20), default="error")
+    source: Mapped[str] = mapped_column(String(100), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class AgentSetting(Base):
+    """客服在线状态配置（单行 id=1），后台切换。"""
+    __tablename__ = "agent_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    online: Mapped[int] = mapped_column(Integer, default=1)
+    notice: Mapped[str] = mapped_column(String(200), default="客服在线，请随时提问")

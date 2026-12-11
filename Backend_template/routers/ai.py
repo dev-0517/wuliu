@@ -813,6 +813,19 @@ def agent_reply(sid: int, body: AgentReplyIn, db: Session = Depends(get_db),
     s.updated_at = datetime.utcnow()
     m = AiMessage(session_id=sid, role="agent", content=body.content.strip()[:8000])
     db.add(m)
+    # 站内通知 + 实时推送（失败不影响落库）
+    try:
+        from models import Notification
+        from realtime import push
+        note = Notification(user_id=s.user_id, type="agent", title="客服回复了你",
+                            content=body.content.strip()[:200], order_id=None)
+        db.add(note)
+        db.flush()
+        push(s.user_id, "agent", {"session_id": sid, "message_id": m.id,
+                                  "preview": body.content.strip()[:60]})
+        push(s.user_id, "unread", {})
+    except Exception:
+        pass
     db.commit()
     db.refresh(m)
     return {"id": m.id, "session_id": sid, "ok": True}
@@ -1126,3 +1139,68 @@ def chat(body: ChatIn, db: Session = Depends(get_db), user: User = Depends(curre
         return {"answer": answer, "tools_used": tools_used}
     except Exception as exc:  # noqa: BLE001
         return {"answer": f"AI 服务暂时不可用，请稍后再试。（{exc}）", "tools_used": tools_used}
+
+
+# ---------------- AI 拍单识别（多模态） ----------------
+VISION_MODEL = os.getenv("DASHSCOPE_VISION_MODEL", "qwen-vl-max")
+
+
+class OCRIn(BaseModel):
+    image: str          # data:image/...;base64,xxxx 或纯 base64
+    question: str = "请识别快递单号"
+
+
+@router.post("/ocr")
+def ocr_waybill(body: OCRIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """拍照/上传快递单，视觉模型识别运单号，返回识别结果与匹配到的真实运单。"""
+    if not API_KEY:
+        raise HTTPException(503, "未配置 AI 服务（DASHSCOPE_API_KEY）")
+    raw = body.image or ""
+    if "," in raw and raw.strip().startswith("data:"):
+        raw = raw.split(",", 1)[1]
+    if len(raw) < 100:
+        raise HTTPException(400, "图片内容为空或过小")
+    # 限幅：base64 解码后不超过 ~6MB，避免超大请求
+    import base64 as _b64
+    try:
+        if len(_b64.b64decode(raw, validate=False)) > 6 * 1024 * 1024:
+            raise HTTPException(400, "图片过大，请压缩后在 6MB 以内")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "图片 base64 格式错误")
+    try:
+        messages = [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text":
+                 "请从这张快递单图片中识别运单号（单号通常是10~20位数字，可能带字母）。"
+                 "只输出识别到的单号本身，不要解释；若识别不出请输出 UNKNOWN。"},
+                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{raw}"}},
+            ],
+        }]
+        with _call_qwen(messages, model=VISION_MODEL, timeout=60) as resp:
+            data = json.load(resp)
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        no = re.sub(r"[^A-Za-z0-9]", "", text).upper()
+        if no == "UNKNOWN" or len(no) < 6:
+            return {"ok": False, "waybill_no": text[:50], "matched": None,
+                    "message": "没能清晰识别单号，请对准快递条形码重新拍照"}
+        # 用识别出的单号模糊匹配真实运单（精确优先，再宽松包含）
+        order = db.scalar(select(Order).where(Order.order_no == no))
+        if not order:
+            order = db.scalar(select(Order).where(Order.order_no.contains(no[-10:]))
+                              .order_by(Order.id.desc()))
+        matched = None
+        if order:
+            label = {"pending": "待揽收", "picked": "已揽收", "transit": "运输中",
+                     "delivered": "已签收", "cancelled": "已取消"}.get(order.status, order.status)
+            matched = {"order_no": order.order_no, "status": label,
+                       "goods": order.goods, "receiver": order.receiver_address}
+        return {"ok": True, "waybill_no": no, "matched": matched,
+                "message": "已识别单号" + ("，并匹配到你的运单" if matched else "，但未查到对应运单")}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "waybill_no": "", "matched": None,
+                "message": f"识别失败：{exc}"}

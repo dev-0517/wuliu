@@ -328,6 +328,15 @@ def send(body: SendIn, user: User = Depends(current_user), db: Session = Depends
     db.commit()
     db.refresh(msg)
 
+    # 实时推送给接收方（失败不影响落库，前端有轮询兜底）
+    if body.receiver_id and not body.receiver_id == 0:
+        try:
+            from realtime import push
+            push(body.receiver_id, "chat", {"message_id": msg.id, "sender_id": user.id,
+                                            "preview": (body.content or "[文件]")[:40]})
+        except Exception:
+            pass
+
     if body.receiver_id == 0:
         history = db.scalars(select(Message).where(
             or_(

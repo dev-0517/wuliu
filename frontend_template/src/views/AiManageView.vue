@@ -2,13 +2,49 @@
 import { nextTick, onMounted, ref } from 'vue'
 import api from '../api'
 
-const tab = ref('chat')  // chat | pending | audit
+const tab = ref('chat')  // chat | pending | audit | template | rating
 const conversations = ref([])
 const pending = ref([])
 const audit = ref([])
 const search = ref('')
 const error = ref('')
 const notice = ref('')
+
+// 客服在线状态
+const agentOnline = ref(true)
+const agentNotice = ref('')
+async function loadAgentStatus() {
+  try { const s = await api.get('/agent/status'); agentOnline.value = !!s.online; agentNotice.value = s.notice || '' } catch { /* 静默 */ }
+}
+async function toggleAgentOnline() {
+  try { const s = await api.post('/agent/status', { online: !agentOnline.value }); agentOnline.value = !!s.online; notice.value = agentOnline.value ? '客服已上线' : '客服已离线，用户端将提示留言' } catch (e) { error.value = e.message }
+}
+
+// 快捷回复模板
+const templates = ref([])
+const tplTitle = ref('')
+const tplContent = ref('')
+async function loadTemplates() {
+  try { templates.value = await api.get('/agent/templates'); error.value = '' } catch (e) { error.value = e.message }
+}
+async function addTemplate() {
+  if (!tplTitle.value.trim() || !tplContent.value.trim()) { error.value = '标题和内容不能为空'; return }
+  try { await api.post('/agent/templates', { title: tplTitle.value, content: tplContent.value }); tplTitle.value = ''; tplContent.value = ''; loadTemplates(); notice.value = '模板已添加' } catch (e) { error.value = e.message }
+}
+async function delTemplate(id) {
+  try { await api.delete(`/agent/templates/${id}`); loadTemplates() } catch (e) { error.value = e.message }
+}
+function useTemplate(t) {
+  replyText.value = t.content
+  tab.value = 'chat'
+  nextTick(() => { if (msgListEl.value) msgListEl.value.scrollTop = msgListEl.value.scrollHeight })
+}
+
+// 客服满意度
+const ratings = ref({ average: 0, total: 0, distribution: {}, items: [] })
+async function loadRatings() {
+  try { ratings.value = await api.get('/agent/ratings'); error.value = '' } catch (e) { error.value = e.message }
+}
 
 // 对话监控：左侧会话列表 + 右侧完整问答 + 客服手动回复
 const selected = ref(null)
@@ -36,9 +72,11 @@ function load() {
   notice.value = ''
   if (tab.value === 'chat') loadConversations()
   else if (tab.value === 'pending') loadPending()
-  else loadAudit()
+  else if (tab.value === 'audit') loadAudit()
+  else if (tab.value === 'template') loadTemplates()
+  else if (tab.value === 'rating') loadRatings()
 }
-onMounted(load)
+onMounted(() => { load(); loadAgentStatus() })
 
 async function openConversation(s) {
   selected.value = s
@@ -99,10 +137,15 @@ function toolsText(s) {
         <button :class="{ on: tab === 'pending' }" @click="tab = 'pending'; load()">
           人工待办 <span v-if="pending.length" class="badge">{{ pending.length }}</span>
         </button>
+        <button :class="{ on: tab === 'rating' }" @click="tab = 'rating'; load()">客服评价</button>
+        <button :class="{ on: tab === 'template' }" @click="tab = 'template'; load()">快捷回复</button>
         <button :class="{ on: tab === 'audit' }" @click="tab = 'audit'; load()">审计日志</button>
       </div>
       <input v-if="tab === 'chat'" v-model="search" class="search" placeholder="搜索用户 / 昵称 / 手机号"
              @keyup.enter="loadConversations" />
+      <button class="agent-toggle" :class="{ off: !agentOnline }" @click="toggleAgentOnline">
+        {{ agentOnline ? '🟢 客服在线' : '⚪ 客服离线' }}
+      </button>
     </div>
 
     <p v-if="error" class="err">{{ error }}</p>
@@ -150,8 +193,13 @@ function toolsText(s) {
               </div>
               <p v-if="!detail.messages.length" class="empty">该会话暂无消息</p>
             </div>
+            <div class="quick-row">
+              <span>快捷：</span>
+              <button v-for="t in templates" :key="t.id" @click="replyText = t.content">{{ t.title }}</button>
+              <span v-if="!templates.length" class="muted">暂无模板，可在「快捷回复」添加</span>
+            </div>
             <div class="reply-box">
-              <textarea v-model="replyText" placeholder="输入回复内容，发送给用户…" rows="2"
+              <textarea v-model="replyText" placeholder="输入回复内容，发送给用户…（Ctrl+Enter 发送）" rows="2"
                         @keydown.ctrl.enter="sendReply"></textarea>
               <button class="btn-send" :disabled="sending || !replyText.trim()" @click="sendReply">
                 {{ sending ? '发送中…' : '发送回复' }}
@@ -166,7 +214,7 @@ function toolsText(s) {
     </template>
 
     <!-- 审计日志 -->
-    <template v-else>
+    <template v-else-if="tab === 'audit'">
       <div class="card">
         <h3>AI 操作审计（最近 {{ audit.length }} 条）</h3>
         <div class="table-wrap">
@@ -186,6 +234,51 @@ function toolsText(s) {
           </table>
         </div>
         <p v-if="!audit.length" class="empty">暂无审计记录</p>
+      </div>
+    </template>
+
+    <!-- 客服满意度 -->
+    <template v-else-if="tab === 'rating'">
+      <div class="card">
+        <h3>客服满意度（平均 {{ ratings.average }} 分 · 共 {{ ratings.total }} 次评价）</h3>
+        <div class="rate-summary">
+          <div v-for="n in 5" :key="n" class="rate-bar">
+            <span>{{ n }}★</span>
+            <div class="bar-track"><div class="bar-fill" :style="{ width: ((ratings.distribution[n] || 0) / Math.max(1, ratings.total) * 100) + '%' }"></div></div>
+            <span>{{ ratings.distribution[n] || 0 }}</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>时间</th><th>会话</th><th>评分</th><th>标签</th></tr></thead>
+            <tbody>
+              <tr v-for="r in ratings.items" :key="r.id">
+                <td>{{ r.time }}</td><td>#{{ r.session_id }}</td>
+                <td>{{ r.rating }}★</td><td>{{ r.tags || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-if="!ratings.total" class="empty">暂无客服评价</p>
+      </div>
+    </template>
+
+    <!-- 快捷回复模板 -->
+    <template v-else-if="tab === 'template'">
+      <div class="card">
+        <h3>快捷回复模板</h3>
+        <div class="tpl-add">
+          <input v-model="tplTitle" placeholder="标题，如：已收到" />
+          <input v-model="tplContent" placeholder="回复内容" />
+          <button @click="addTemplate">添加</button>
+        </div>
+        <div class="tpl-list">
+          <div v-for="t in templates" :key="t.id" class="tpl-item">
+            <b>{{ t.title }}</b><span>{{ t.content }}</span>
+            <button @click="delTemplate(t.id)">删除</button>
+          </div>
+          <p v-if="!templates.length" class="empty">暂无模板</p>
+        </div>
       </div>
     </template>
   </div>
@@ -271,4 +364,25 @@ th, td { border-bottom: 1px solid var(--line); padding: 9px 10px; text-align: le
 th { color: var(--muted); font-weight: 600; }
 .q-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .empty { text-align: center; color: var(--muted); padding: 24px; font-size: 13px; }
+.agent-toggle { margin-left: auto; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: #e7f7ef; color: #059669; font-size: 13px; cursor: pointer; }
+.agent-toggle.off { background: #f4f5fa; color: var(--muted); }
+.quick-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 8px 0 0; font-size: 12px; color: var(--muted); }
+.quick-row button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px;
+  padding: 3px 9px; font-size: 12px; cursor: pointer; color: var(--accent); }
+.quick-row .muted { font-size: 12px; }
+.rate-summary { margin-bottom: 16px; }
+.rate-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 12px; }
+.rate-bar span:first-child { width: 28px; color: var(--muted); }
+.bar-track { flex: 1; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.bar-fill { height: 100%; background: #f59e0b; }
+.tpl-add { display: flex; gap: 8px; margin-bottom: 14px; }
+.tpl-add input { flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none; background: var(--panel); }
+.tpl-add button { border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 18px; cursor: pointer; }
+.tpl-item { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 13px; }
+.tpl-item b { min-width: 100px; }
+.tpl-item span { flex: 1; color: var(--muted); }
+.tpl-item button { border: 1px solid #fca5a5; background: #fef2f2; color: #dc2626;
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
 </style>

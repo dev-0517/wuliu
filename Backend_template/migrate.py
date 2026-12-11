@@ -15,6 +15,7 @@ NEW_COLUMNS = {
         "bound_phone": "VARCHAR(20)",
         "bound_wechat": "VARCHAR(80)",
         "bound_qq": "VARCHAR(80)",
+        "points": "INT DEFAULT 0",
     },
     "products": {
         "image": "VARCHAR(300)",

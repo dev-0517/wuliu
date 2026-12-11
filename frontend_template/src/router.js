@@ -17,7 +17,8 @@ const routes = [
   { path: '/products', name: 'products', component: () => import('./views/ProductsView.vue'), meta: { title: '商品管理' } },
   { path: '/location', name: 'location', component: () => import('./views/LocationView.vue'), meta: { title: '定位系统' } },
   { path: '/users', name: 'users', component: () => import('./views/UsersView.vue'), meta: { title: '用户管理' } },
-  { path: '/ai-manage', name: 'ai-manage', component: () => import('./views/AiManageView.vue'), meta: { title: '客服监控' } }
+  { path: '/ai-manage', name: 'ai-manage', component: () => import('./views/AiManageView.vue'), meta: { title: '客服监控' } },
+  { path: '/monitor', name: 'monitor', component: () => import('./views/MonitorView.vue'), meta: { title: '运营监控' } }
 ]
 
 const router = createRouter({ history: createWebHistory(), routes })

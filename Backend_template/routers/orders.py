@@ -117,6 +117,22 @@ def change_status(oid: int, payload: StatusIn, db: Session = Depends(get_db), _:
             if car:
                 car.status = "idle"
     db.add(Track(order_id=obj.id, status=payload.status, location=payload.location, note=payload.note))
+    # 通知归属用户 + 实时推送 + 签收送积分（失败不影响主流程）
+    try:
+        from routers.features import _notice, grant_points, STATUS_LABEL
+        phones = {obj.receiver_phone, obj.sender_phone} - {""}
+        owner = None
+        if phones:
+            owner = db.scalar(select(User).where(or_(
+                *[or_(User.username == p, User.bound_phone == p) for p in phones])))
+        if owner:
+            label = STATUS_LABEL.get(payload.status, payload.status)
+            _notice(db, owner.id, "order", f"运单状态更新：{label}",
+                    f"你的运单 {obj.order_no} 已更新为「{label}」", order_id=obj.id)
+            if payload.status == "delivered":
+                grant_points(db, owner.id, 20, f"运单签收 {obj.order_no} +20积分")
+    except Exception:
+        pass
     db.commit()
     db.refresh(obj)
     return OrderDetail.model_validate(obj)

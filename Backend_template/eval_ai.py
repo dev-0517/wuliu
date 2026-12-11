@@ -20,6 +20,7 @@ def prepare_db():
         for table, name, ddl in [
             ("users", "account_type", "VARCHAR(20) DEFAULT 'app'"),
             ("users", "bound_phone", "VARCHAR(20)"),
+            ("users", "points", "INT DEFAULT 0"),
             ("ai_knowledge", "embedding", "TEXT"),
             ("ai_sessions", "human_mode", "INT DEFAULT 0"),
             ("ai_sessions", "agent_unread", "INT DEFAULT 0"),
@@ -148,6 +149,70 @@ def main():
         db.delete(s); db.commit()
     else:
         check("存在可测用户", False, "库里无用户，跳过转人工用例")
+
+    print("== 9. 增强功能（通知/积分/客服状态/模板/评价/推送/OCR）==")
+    from routers import features
+    import realtime
+    from types import SimpleNamespace
+    eval_user = app_user or staff or SimpleNamespace(id=0, account_type="app", username="eval")
+    eval_staff = staff or SimpleNamespace(id=0, account_type="staff", role="admin", username="eval_staff")
+
+    # 站内通知：写入 + 未读计数 + 标记已读
+    n = features._notice(db, eval_user.id, "order", "测试通知", "运单状态更新", ws=False)
+    db.flush()
+    unread_before = features.list_notifications(db=db, user=eval_user).get("unread", 0)
+    check("通知写入并计入未读", unread_before >= 1)
+    features.read_notifications({"id": n.id}, db=db, user=eval_user)
+    check("通知标记已读", features.list_notifications(db=db, user=eval_user).get("unread", 0) < unread_before)
+
+    # 积分：获得 + 查询 + 兑换扣减
+    before = getattr(db.get(User, eval_user.id), "points", 0) or 0
+    bal = features.grant_points(db, eval_user.id, 35, "评测送分")
+    check("积分累计正确", bal == before + 35, f"{before}->{bal}")
+    logs = features.my_points(db=db, user=eval_user).get("items", [])
+    check("积分流水落库", any(l["change"] == 35 for l in logs))
+    if bal >= 100:
+        redeemed = features.redeem_points({"cost": 100}, db=db, user=eval_user)
+        check("积分兑换扣减", redeemed.get("balance") == bal - 100)
+
+    # 客服在线状态：默认上线 + staff 可切换
+    st = features.agent_status(db=db, _=eval_user)
+    check("客服状态可查询", "online" in st)
+    features.set_agent_status({"online": 0}, db=db, user=eval_staff)
+    check("客服可切换离线", features.agent_status(db=db, _=eval_user).get("online") is False)
+    features.set_agent_status({"online": 1}, db=db, user=eval_staff)  # 复原
+
+    # 快捷回复模板：增删 + 列表
+    t = features.add_template({"title": "评测模板", "content": "您好，已收到"}, db=db, user=eval_staff)
+    tpls = features.list_templates(db=db, _=eval_user)
+    check("快捷模板可新增", any(x["id"] == t["id"] for x in tpls))
+    features.delete_template(t["id"], db=db, user=eval_staff)
+    check("快捷模板可删除", not any(x["id"] == t["id"] for x in features.list_templates(db=db, _=eval_user)))
+
+    # 客服评价：权限隔离（明确的 APP 账号查统计应被拒）
+    pure_app = SimpleNamespace(id=0, account_type="app", role="operator", username="pure_app")
+    try:
+        features.agent_ratings(db=db, user=pure_app)
+        check("APP 用户查客服评价被拒", False, "未抛异常")
+    except Exception as e:
+        check("APP 用户查客服评价被拒", getattr(e, "status_code", 0) == 403, str(e))
+
+    # WebSocket 推送接口：无连接时安全返回 0，不抛异常
+    pushed = realtime.push(eval_user.id, "notice", {"title": "评测"})
+    check("无连接推送安全降级", pushed == 0, str(pushed))
+
+    # OCR 入参校验：空图应被拒（不触发模型调用）
+    try:
+        ai.ocr_waybill(ai.OCRIn(image="abc"), db=db, user=eval_user)
+        check("OCR 空图被拒", False, "未抛异常")
+    except Exception as e:
+        check("OCR 空图被拒", getattr(e, "status_code", 0) == 400, str(e))
+
+    # 清理本组测试数据
+    db.query(__import__("models").Notification).filter(__import__("models").Notification.user_id == eval_user.id,
+        __import__("models").Notification.title == "测试通知").delete()
+    db.query(__import__("models").PointLog).filter(__import__("models").PointLog.reason == "评测送分").delete()
+    db.commit()
 
     db.close()
     print(f"\n结果：{PASS} 通过，{FAIL} 失败")

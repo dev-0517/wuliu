@@ -17,6 +17,8 @@ class HttpsRedirect(BaseHTTPMiddleware):
     """摄像头需 HTTPS：页面类请求自动跳 https；/api 接口（含支付宝回调）保持原协议。"""
 
     async def dispatch(self, request, call_next):
+        if request.scope.get("type") == "websocket":
+            return await call_next(request)  # WebSocket 握手不经过 HTTP 重定向
         if request.url.scheme == "http":
             host = (request.headers.get("host") or "").split(":")[0]
             path = request.url.path
