@@ -71,23 +71,38 @@ def main():
     remote = api("GET", f"/repos/{REPO}/git/commits/{remote_sha}")
     remote_tree = remote["tree"]["sha"]
 
-    # 2. 本地 HEAD 内容全部上传为 blob
+    # 2. 上传本地 blob（git blob sha 与 GitHub blob sha 同为 git object hash，可跳过未变更文件）
     local_sha = local_git("rev-parse", "HEAD")
     msg = local_git("log", "-1", "--format=%s")  # 用本地提交说明
     print(f"[1/4] 推送本地提交 {local_sha[:8]}: {msg}")
+    remote_files = {}
+    try:
+        tree_all = api("GET", f"/repos/{REPO}/git/trees/{remote_tree}?recursive=1")
+        remote_files = {it["path"]: it["sha"] for it in tree_all.get("tree", [])
+                        if it.get("type") == "blob"}
+    except Exception as exc:  # noqa: BLE001
+        print(f"    获取远程 tree 失败，退化为全量上传：{exc}")
+
     tree_items = []
+    uploaded = 0
+    skipped = 0
     for line in local_git("ls-tree", "-r", "HEAD").splitlines():
         meta, path = line.split("\t", 1)
         mode, typ, sha = meta.split()
         if typ != "blob":
             continue
-        # 与远程 tree 中相同 sha 的文件跳过上传
-        tree_items.append({"path": path, "mode": mode, "type": "blob", "sha": sha})
+        item = {"path": path, "mode": mode, "type": "blob", "sha": sha}
+        tree_items.append(item)
+        if remote_files.get(path) == sha:
+            skipped += 1
+            continue  # 内容未变，直接复用远程 blob，避免代理大请求 502
         content = open(f"{ROOT}/{path}", "rb").read()
-        print(f"    blob {path} ({len(content)} bytes)")
+        print(f"    upload {path} ({len(content)} bytes)")
         blob = api("POST", f"/repos/{REPO}/git/blobs", {
             "content": base64.b64encode(content).decode(), "encoding": "base64"})
-        tree_items[-1]["sha"] = blob["sha"]
+        item["sha"] = blob["sha"]
+        uploaded += 1
+    print(f"    blobs: 上传 {uploaded} / 复用 {skipped}")
 
     tree = api("POST", f"/repos/{REPO}/git/trees", {"base_tree": remote_tree, "tree": tree_items})
     commit = api("POST", f"/repos/{REPO}/git/commits",
