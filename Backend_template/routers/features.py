@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from db import get_db
 from models import (AgentRating, AgentSetting, AgentTemplate, ErrorLog, Notification,
-                    PointLog, Review, User)
+                    PointLog, PointOrder, Review, User)
 from realtime import push
 from security import current_user
 
@@ -196,6 +196,76 @@ def my_points(db: Session = Depends(get_db), user: User = Depends(current_user))
     return {"balance": bal, "items": [{
         "id": l.id, "change": l.change, "reason": l.reason,
         "balance": l.balance, "time": _bj(l.created_at)} for l in logs]}
+
+
+class PointBuyIn(BaseModel):
+    points: int
+    amount: float | None = None
+
+
+def _point_amount(points: int) -> float:
+    """积分购买价：100 分 = 1 元，最少 1 元。"""
+    return round(max(1, points) / 100, 2)
+
+
+@router.post("/points/buy")
+def buy_points(body: PointBuyIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """支付宝沙箱购买积分：生成本地订单 + 当面付二维码，回调验签后到账。"""
+    import alipay_sandbox as ali
+    points = int(body.points)
+    if points < 100 or points > 100000:
+        raise HTTPException(400, "购买积分须在 100 ~ 100000 之间")
+    if not ali.configured():
+        raise HTTPException(400, "支付宝沙箱未配置，请联系管理员")
+    import base64 as b64
+    import io
+    import time
+    import uuid
+    import qrcode
+    amount = _point_amount(points)
+    order_no = "PTS" + str(int(time.time())) + uuid.uuid4().hex[:6].upper()
+    order = PointOrder(order_no=order_no, user_id=user.id, points=points, amount=amount)
+    db.add(order)
+    db.commit()
+    try:
+        qr_text = ali.precreate_qr(order_no, amount, f"购买{points}积分")
+        img = qrcode.make(qr_text)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        qr = "data:image/png;base64," + b64.b64encode(buf.getvalue()).decode()
+    except Exception as e:
+        db.delete(order)
+        db.commit()
+        raise HTTPException(502, f"生成支付宝二维码失败: {e}")
+    return {"ok": True, "order_no": order_no, "points": points, "amount": amount, "qr": qr}
+
+
+@router.get("/points/buy/status/{order_no}")
+def point_buy_status(order_no: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """前端扫码后轮询：确认订单是否已验签到账。"""
+    o = db.scalar(select(PointOrder).where(PointOrder.order_no == order_no,
+                                           PointOrder.user_id == user.id))
+    if not o:
+        raise HTTPException(404, "订单不存在")
+    return {"paid": o.status == "paid", "points": o.points, "amount": float(o.amount),
+            "balance": getattr(db.get(User, user.id), "points", 0) or 0}
+
+
+def record_point_paid(db: Session, order_no: str, params: dict) -> bool:
+    """支付宝验签回调：幂等给积分订单到账（供 mobile.notify 复用）。"""
+    o = db.scalar(select(PointOrder).where(PointOrder.order_no == order_no))
+    if not o or o.status == "paid":
+        return False
+    o.status = "paid"
+    grant_points(db, o.user_id, o.points, f"支付宝购买 {o.points} 积分")
+    _notice(db, o.user_id, "system", "积分到账",
+            f"支付宝沙箱支付成功，{o.points} 积分已到账")
+    db.commit()
+    try:
+        push(o.user_id, "points", {"points": o.points, "balance": o.amount})
+    except Exception:
+        pass
+    return True
 
 
 @router.post("/points/redeem")

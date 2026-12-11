@@ -189,6 +189,33 @@ def main():
     features.delete_template(t["id"], db=db, user=eval_staff)
     check("快捷模板可删除", not any(x["id"] == t["id"] for x in features.list_templates(db=db, _=eval_user)))
 
+    # 积分购买：未配置沙箱时应友好拒绝，到账 helper 幂等
+    from models import PointLog, PointOrder
+    try:
+        features.buy_points(features.PointBuyIn(points=99), db=db, user=eval_user)
+        check("积分购买下限校验", False, "未抛异常")
+    except Exception as e:
+        check("积分购买下限校验", getattr(e, "status_code", 0) == 400, str(e)[:80])
+    db.query(PointOrder).filter(PointOrder.order_no == "PTSELFTEST").delete()
+    db.query(PointLog).filter(PointLog.reason == "支付宝购买 100 积分").delete()
+    db.query(__import__("models").Notification).filter(
+        __import__("models").Notification.title == "积分到账").delete()
+    db.commit()
+    po = PointOrder(order_no="PTSELFTEST", user_id=eval_user.id, points=100, amount=1.0)
+    db.add(po); db.commit()
+    bal0 = getattr(db.get(User, eval_user.id), "points", 0) or 0
+    features.record_point_paid(db, "PTSELFTEST", {})
+    bal1 = getattr(db.get(User, eval_user.id), "points", 0) or 0
+    features.record_point_paid(db, "PTSELFTEST", {})  # 重复回调不重复加分
+    bal2 = getattr(db.get(User, eval_user.id), "points", 0) or 0
+    check("积分购买到账 +100", bal1 == bal0 + 100, f"{bal0}->{bal1}")
+    check("积分回调幂等", bal2 == bal1, f"{bal1}->{bal2}")
+    db.delete(po)
+    db.query(PointLog).filter(PointLog.reason == "支付宝购买 100 积分").delete()
+    db.query(__import__("models").Notification).filter(
+        __import__("models").Notification.title == "积分到账").delete()
+    db.commit()
+
     # 客服评价：权限隔离（明确的 APP 账号查统计应被拒）
     pure_app = SimpleNamespace(id=0, account_type="app", role="operator", username="pure_app")
     try:

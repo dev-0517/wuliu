@@ -319,6 +319,19 @@ class PointLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class PointOrder(Base):
+    """积分购买订单：支付宝沙箱当面付，验签回调后幂等到账。"""
+    __tablename__ = "point_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / paid
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
 class ErrorLog(Base):
     """错误日志：线上异常汇总，供监控页展示（轻量，不接外部日志系统）。"""
     __tablename__ = "error_logs"

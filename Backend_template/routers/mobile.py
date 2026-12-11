@@ -536,6 +536,12 @@ def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db:
 # ---------- 支付宝沙箱支付（完整闭环：跳收银台 → 异步回调记账 → 回跳查询结果） ----------
 def _record_ali_paid(db: Session, order_no: str, params: dict):
     """根据支付宝通知幂等生成支付记录（待审核），不推进订单状态。"""
+    # 积分购买订单（PTS 前缀）：验签后直接到账，不生成商城支付记录
+    if order_no.startswith("PTS"):
+        from routers.features import record_point_paid
+        if record_point_paid(db, order_no, params):
+            print(f"[alipay] 积分订单{order_no}已到账")
+        return
     order = db.scalar(select(Order).where(Order.order_no == order_no))
     if not order:
         print(f"[alipay] 通知的订单号不存在: {order_no}")
