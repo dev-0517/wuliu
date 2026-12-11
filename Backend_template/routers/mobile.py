@@ -292,7 +292,8 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
         order.coupon_id = coupon.id            # 占用券
         order.coupon_discount = discount
         coupon.order_id = order.id
-        db.flush()
+        db.commit()                            # _create_order 内已 commit，这里需再次提交券占用
+        db.refresh(order)
     payable = round(max(0.01, float(p.price) - discount), 2)
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
             "amount": payable, "discount": discount,
