@@ -297,8 +297,23 @@ onMounted(load)
       <!-- ============ 商品 ============ -->
       <template v-else-if="tab === 'goods'">
         <div class="kpis">
-          <div v-for="k in ['商品数','上架商品','支付笔数','客单价']" :key="k" class="kpi">
-            <span>{{ k }}</span><b>{{ data.kpi[k] }}<i v-if="k === '客单价'">元</i></b>
+          <div v-for="k in ['商品数','上架商品','商品销售总额','售出商品数','支付笔数','客单价']" :key="k" class="kpi">
+            <span>{{ k }}</span><b>{{ data.kpi[k] }}<i v-if="k === '客单价' || k === '商品销售总额'">元</i></b>
+          </div>
+        </div>
+        <div v-if="data.goods_summary" class="panel sales-summary">
+          <div class="sales-head">
+            <span>商品销售总额（所有商品卖出金额合计）</span>
+            <b>¥{{ data.goods_summary.total }}</b>
+          </div>
+          <div class="sales-meta">
+            售出 {{ data.goods_summary.sold_orders }} 单 · {{ data.goods_summary.kinds }} 款商品产生销量 · 在售 {{ data.goods_summary.on_sale }} 款
+          </div>
+          <p class="sales-note">{{ data.goods_summary.note }}</p>
+          <div class="sales-top">
+            <span v-for="(g, i) in data.goods_summary.top" :key="i" class="sales-chip">
+              TOP{{ i + 1 }} {{ g.name }} ¥{{ g.amount }}（{{ g.pct }}%）
+            </span>
           </div>
         </div>
         <div class="grid-2">
@@ -443,6 +458,13 @@ onMounted(load)
 .mini-donuts > div { flex: 1; min-width: 200px; }
 .note { margin-top: 10px; padding: 10px 12px; background: var(--accent-tint); border-radius: 8px; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .note p { margin: 2px 0; }
+.sales-summary { margin-bottom: 14px; background: var(--accent-tint); }
+.sales-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 14px; font-weight: 600; }
+.sales-head b { font-size: 26px; color: var(--accent); }
+.sales-meta { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.sales-note { margin-top: 10px; font-size: 13px; line-height: 1.7; color: var(--text); }
+.sales-top { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.sales-chip { padding: 4px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; font-size: 12px; color: var(--muted); }
 .tbl-static { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
 .tbl-static th { text-align: left; color: var(--muted); font-weight: 500; padding: 7px 8px; border-bottom: 1px solid var(--line); }
 .tbl-static td { padding: 7px 8px; border-bottom: 1px solid #f3f4f6; }

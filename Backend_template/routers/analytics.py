@@ -231,6 +231,33 @@ def overview(days: int = Query(14, ge=1, le=180),
         if m:
             goods_amount[str(_goods_name(o.goods))] += pid_price.get(int(m.group(1)), 0.0)
 
+    # 商品销售总额汇总：口径与 goods_rank 一致（订单备注商品ID → 当前商品价格）
+    sold_amount = sum(goods_amount.values())
+    sold_list = sorted(((k, v) for k, v in goods_amount.items() if v > 0),
+                       key=lambda x: -x[1])
+    sold_orders = sum(v for k, v in goods_count.items() if goods_amount.get(k, 0) > 0)
+    on_sale = sum(1 for p in products if getattr(p, "active", 1) == 1)
+    if sold_amount > 0 and sold_list:
+        top_name, top_amount = sold_list[0]
+        goods_note = (
+            f"累计售出 {sold_orders} 单、商品销售总额 ¥{round(sold_amount, 2)}，"
+            f"最畅销「{top_name}」¥{round(top_amount, 2)}"
+            f"（占 {round(top_amount / sold_amount * 100, 1)}%）；"
+            f"在售 {on_sale} 款商品中 {len(sold_list)} 款产生销量。"
+        )
+    else:
+        goods_note = "暂无商品销售记录。"
+    goods_summary = {
+        "total": round(sold_amount, 2),
+        "sold_orders": sold_orders,
+        "kinds": len(sold_list),
+        "on_sale": on_sale,
+        "top": [{"name": k, "amount": round(v, 2),
+                 "pct": round(v / sold_amount * 100, 1) if sold_amount else 0}
+                for k, v in sold_list[:5]],
+        "note": goods_note,
+    }
+
     cancel_reasons = dict(Counter(_cancel_reason(o, paid_ids)
                                   for o in orders if o.status == "cancelled"))
     driver_orders = Counter(o.driver_id for o in orders if o.driver_id)
@@ -260,7 +287,8 @@ def overview(days: int = Query(14, ge=1, le=180),
             "司机总数": len(drivers), "空闲司机": sum(1 for d in drivers if d.status == "available"),
             "车辆总数": len(vehicles), "在途车辆": sum(1 for v in vehicles if v.status == "transit"),
             "车辆利用率": round(sum(1 for v in vehicles if v.status != "idle") / len(vehicles) * 100, 1) if vehicles else 0,
-            "网点数": len(branches), "商品数": len(products), "上架商品": sum(1 for p in products if getattr(p, "active", 1) == 1),
+            "网点数": len(branches), "商品数": len(products), "上架商品": on_sale,
+            "商品销售总额": round(sold_amount, 2), "售出商品数": sold_orders,
             "评价数": len(reviews),
             "平均评分": round(sum(float(r.rating or 0) for r in reviews) / len(reviews), 1) if reviews else 0,
         },
@@ -277,6 +305,7 @@ def overview(days: int = Query(14, ge=1, le=180),
                          for k, v in Counter(_amount_band(float(p.amount or 0)) for p in pays).items()],
         "goods_rank": [{"name": k, "orders": v, "amount": round(goods_amount.get(k, 0.0), 2)}
                        for k, v in goods_count.most_common()][:10],
+        "goods_summary": goods_summary,
         "cancel_reasons": [{"label": k, "value": v} for k, v in cancel_reasons.items()],
         "driver_rank": [{"name": d.name, "status": d.status, "orders": driver_orders.get(d.id, 0)}
                         for d in sorted(drivers, key=lambda d: -driver_orders.get(d.id, 0))],
@@ -419,6 +448,8 @@ def summary(body: SummaryIn, user: User = Depends(current_user), db: Session = D
     question = (
         "请根据系统实时数据，生成一份详细的平台运营分析报告："
         "整体结论、订单与取消情况、支付收入、用户增长、运力利用、商品与网点、"
+        "特别要单独写出「商品销售总额」（所有商品卖出去的金额合计）、售出单数、"
+        "最畅销商品及其占比，并给出商品销售总结；"
         "发现的问题以及具体的改进建议。"
         if body.scope == "platform" else
         "请根据当前用户数据，生成一份详细的个人快递与消费分析报告："
