@@ -45,7 +45,7 @@ const items = {
   products: { name: 'products', label: '商品管理', path: '/products', icon: '◈' },
   location: { name: 'location', label: '定位系统', path: '/location', icon: '◎' },
   users: { name: 'users', label: '用户管理', path: '/users', icon: '♙' },
-  aiManage: { name: 'ai-manage', label: 'AI 管理', short: 'AI', path: '/ai-manage', icon: '✦' }
+  aiManage: { name: 'ai-manage', label: '客服监控', short: '客服', path: '/ai-manage', icon: '✦' }
 }
 
 // 侧栏菜单：三个两两合并的分组 + 三个独立入口

@@ -107,6 +107,10 @@ def main():
     short = ai._history_messages([{"role": "user", "content": "你好"}], max_turns=4)
     check("短对话不压缩", len(short) == 1)
 
+    print("== 7. 客服监控权限 ==")
+    check("后台账号判定为 staff", ai._is_staff(staff) if staff else True)
+    check("APP 账号非 staff", not ai._is_staff(app_user) if app_user else True)
+
     db.close()
     print(f"\n结果：{PASS} 通过，{FAIL} 失败")
     return 0 if FAIL == 0 else 1
