@@ -2,6 +2,12 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import api from '../api'
 import { geocode } from '../amap'
+import SwitchBar from '../components/SwitchBar.vue'
+
+const groupItems = [
+  { label: '网点', ico: '🏪', path: '/branches' },
+  { label: '商城', ico: '🛍️', path: '/mall' },
+]
 
 const products = ref([])
 const toast = ref('')
@@ -274,6 +280,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
     <div class="hero">
       <h1>智运商城</h1>
       <p>真实扫码付款 · 后台审核通过后立即派发货物</p>
+      <SwitchBar :items="groupItems" active="/mall" />
     </div>
 
     <div class="grid">

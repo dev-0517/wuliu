@@ -3,6 +3,12 @@ import { onMounted, onUnmounted, ref, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import jsQR from 'jsqr'
 import api from '../api'
+import SwitchBar from '../components/SwitchBar.vue'
+
+const groupItems = [
+  { label: '消息', ico: '💬', path: '/chat' },
+  { label: 'AI助手', ico: '✦', path: '/ai' },
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -317,6 +323,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
           </div>
           <button class="scan-entry" @click="openScanner">▣ 扫一扫</button>
         </div>
+        <SwitchBar :items="groupItems" active="/chat" />
       </div>
       <div class="search-bar">
         <input v-model="kw" type="search" placeholder="搜索昵称或手机号，添加聊天" />

@@ -1,6 +1,12 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api'
+import SwitchBar from '../components/SwitchBar.vue'
+
+const groupItems = [
+  { label: '消息', ico: '💬', path: '/chat' },
+  { label: 'AI助手', ico: '✦', path: '/ai' },
+]
 
 const messages = ref([])        // {role:'user'|'ai'|'agent', content, time, id, tools}
 const input = ref('')
@@ -316,6 +322,9 @@ function speak(text) {
       <button class="voice-toggle" :class="{ on: voiceOn }" @click="voiceOn = !voiceOn"
               :title="voiceOn ? '语音播报已开' : '语音播报已关'">{{ voiceOn ? '🔊' : '🔇' }}</button>
     </header>
+    <div class="group-switch">
+      <SwitchBar :items="groupItems" active="/ai" tone="solid" />
+    </div>
 
     <div ref="listEl" class="chat-list">
       <div v-if="!messages.length" class="welcome">
@@ -396,6 +405,7 @@ function speak(text) {
   background: rgba(255,255,255,.18); color: #fff; font-size: 11px; white-space: nowrap; cursor: pointer;
 }
 .human-toggle.on { background: rgba(255,255,255,.9); color: #4f46e5; font-weight: 600; }
+.group-switch { margin: -2px 12px 0; padding: 0 2px; }
 
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto;

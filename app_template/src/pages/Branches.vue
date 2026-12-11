@@ -3,6 +3,12 @@ import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 import { geocode, loadAmap } from '../amap'
+import SwitchBar from '../components/SwitchBar.vue'
+
+const groupItems = [
+  { label: '网点', ico: '🏪', path: '/branches' },
+  { label: '商城', ico: '🛍️', path: '/mall' },
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -281,6 +287,7 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
     <div class="hero">
       <h1>附近网点</h1>
       <p>实时定位 · 就近取件 / 寄快递</p>
+      <SwitchBar :items="groupItems" active="/branches" />
     </div>
 
     <!-- 实时定位状态 -->

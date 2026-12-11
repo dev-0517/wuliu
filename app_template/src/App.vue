@@ -18,24 +18,28 @@ async function loadUnread() {
 }
 onMounted(() => { loadUnread(); unreadTimer = setInterval(loadUnread, 3000) })
 onUnmounted(() => clearInterval(unreadTimer))
+// 7 项合并为 5 项：消息(含AI助手)、网点(含商城)。组内子页用顶部切换条跳转，路由保持不变。
 const tabs = [
-  { path: '/', ico: '📦', label: '快递' },
-  { path: '/chat', ico: '💬', label: '消息' },
-  { path: '/ai', ico: '✦', label: 'AI助手' },
-  { path: '/analytics', ico: '◔', label: '分析' },
-  { path: '/branches', ico: '🏪', label: '网点' },
-  { path: '/mall', ico: '🛍️', label: '商城' },
-  { path: '/me', ico: '👤', label: '我的' },
+  { path: '/', ico: '📦', label: '快递', match: ['/'] },
+  { path: '/chat', ico: '💬', label: '消息', match: ['/chat', '/ai'], badge: true },
+  { path: '/analytics', ico: '◔', label: '分析', match: ['/analytics'] },
+  { path: '/branches', ico: '🏪', label: '网点', match: ['/branches', '/location'] },
+  { path: '/me', ico: '👤', label: '我的', match: ['/me'] },
 ]
+function isOn(t) {
+  // 商城 /mall 归入"网点"tab；其余用 match 前缀判断
+  if (t.path === '/branches') return route.path.startsWith('/mall') || t.match.some(p => route.path.startsWith(p))
+  return t.path === '/' ? route.path === '/' : t.match.some(p => route.path.startsWith(p))
+}
 const showTab = computed(() => !['/login', '/order'].some(p => route.path.startsWith(p)))
 </script>
 
 <template>
   <router-view />
   <nav v-if="showTab" class="tabbar">
-    <router-link v-for="t in tabs" :key="t.path" :to="t.path" :class="{ on: t.path === '/' ? route.path === '/' : route.path.startsWith(t.path) }">
+    <router-link v-for="t in tabs" :key="t.path" :to="t.path" :class="{ on: isOn(t) }">
       <span class="tab-ico"><span class="ico">{{ t.ico }}</span>
-        <i v-if="t.path === '/chat' && unread" class="tab-badge">{{ unread > 99 ? '99+' : unread }}</i>
+        <i v-if="t.badge && unread" class="tab-badge">{{ unread > 99 ? '99+' : unread }}</i>
       </span>
       <span class="tab-label">{{ t.label }}</span>
     </router-link>
