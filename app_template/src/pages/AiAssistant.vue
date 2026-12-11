@@ -48,6 +48,7 @@ onMounted(async () => {
 })
 
 const suggestions = [
+  '你好',
   '我的快递到哪了？',
   '我有哪些待支付订单？',
   '我的支付记录有哪些？',

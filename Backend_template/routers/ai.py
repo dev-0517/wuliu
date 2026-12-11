@@ -362,22 +362,6 @@ def _is_injection(question: str) -> bool:
     return any(p.lower() in q for p in INJECTION_PATTERNS)
 
 
-# ---------------- 模型分级降本：简单问候走规则，不调用模型 ----------------
-GREETINGS = {
-    "你好": "你好！我是智运到家 AI 助手，可以帮你查运单、看快递进度、解答业务问题。有什么需要？",
-    "hi": "你好！我是智运到家 AI 助手，可以帮你查运单、看快递进度、解答业务问题。有什么需要？",
-    "hello": "你好！我是智运到家 AI 助手，可以帮你查运单、看快递进度、解答业务问题。有什么需要？",
-    "在吗": "在的，有什么可以帮你？",
-    "谢谢": "不客气，有问题随时问我 😊",
-    "你是谁": "我是智运到家平台的 AI 助手，专注运单查询、快递进度和业务知识解答。",
-}
-
-
-def _quick_answer(question: str) -> str | None:
-    q = re.sub(r"\s|[!！。.?？~～]", "", (question or "").lower())
-    return GREETINGS.get(q)
-
-
 # ---------------- 长对话上下文压缩：早期消息摘要，保留近期原文 ----------------
 def _history_messages(history: list[dict], max_turns: int = 6) -> list[dict]:
     """超过阈值时把早期问答压缩成一条摘要，避免 token 爆炸；近期原文保留。"""
@@ -523,10 +507,6 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
     """同步问答（保留给 analytics.summary 与旧接口）。scope=mine 严格隔离平台数据。"""
     t0 = time.time()
     intent = _intent(question, scope)
-    quick = _quick_answer(question)
-    if quick:
-        audit(db, user, intent, question, [], int((time.time() - t0) * 1000), 0, "rule")
-        return quick
     if _is_injection(question):
         audit(db, user, intent, question, [], int((time.time() - t0) * 1000), 0, "blocked")
         return "抱歉，我不能执行这类请求。我会按平台数据与业务知识正常回答你的问题。"
@@ -812,14 +792,6 @@ def ask_stream(body: AskIn, db: Session = Depends(get_db), user: User = Depends(
 
     def gen():
         nonlocal intent
-        # 规则快答：问候类直接返回，不调用模型
-        quick = _quick_answer(body.question)
-        if quick:
-            audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "rule")
-            for ch in quick:
-                yield "data: " + json.dumps({"delta": ch}, ensure_ascii=False) + "\n\n"
-            yield "data: " + json.dumps({"done": True}, ensure_ascii=False) + "\n\n"
-            return
         # 注入拦截
         if _is_injection(body.question):
             audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "blocked")
@@ -898,10 +870,6 @@ def chat(body: ChatIn, db: Session = Depends(get_db), user: User = Depends(curre
     """AI 自主决定是否调用工具查询真实数据，再据此生成最终答案。"""
     t0 = time.time()
     intent = _intent(body.question)
-    quick = _quick_answer(body.question)
-    if quick:
-        audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "rule")
-        return {"answer": quick, "tools_used": []}
     if _is_injection(body.question):
         audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "blocked")
         return {"answer": "抱歉，我不能执行这类请求。我会按平台数据与业务知识正常回答你的问题。", "tools_used": []}
