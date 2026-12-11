@@ -2,15 +2,18 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import api from '../api'
 
-const messages = ref([])        // {role:'user'|'ai', content, time}
+const messages = ref([])        // {role:'user'|'ai', content, time, id, tools}
 const input = ref('')
 const loading = ref(false)
 const listEl = ref(null)
+const sessionId = ref(null)
+const streaming = ref(false)    // 当前是否正在流式输出
+const customChips = ref([])
 
-// 对话记忆：按当前用户保存到本机，切页/刷新后继续接着聊
+// 本地兜底：云端历史不可用时仍能保留对话
 function storageKey() {
   try {
-    const u = JSON.parse(localStorage.getItem('user') || '{}')
+    const u = JSON.parse(localStorage.getItem('app_user') || '{}')
     return `wuliu_ai_messages_${u.id || u.username || 'guest'}`
   } catch {
     return 'wuliu_ai_messages_guest'
@@ -28,17 +31,29 @@ try {
 watch(messages, () => {
   localStorage.setItem(MEM_KEY, JSON.stringify(messages.value.slice(-40)))
 }, { deep: true })
-onMounted(scrollBottom)
+try { customChips.value = JSON.parse(localStorage.getItem(`${MEM_KEY}_chips`) || '[]') } catch { /* ignore */ }
+
+// 云端历史：登录后优先从数据库加载，跨设备保留
+onMounted(async () => {
+  scrollBottom()
+  try {
+    const h = await api.get('/ai/history')
+    if (h.messages && h.messages.length) {
+      sessionId.value = h.session_id
+      messages.value = h.messages.map(m => ({
+        role: m.role === 'assistant' ? 'ai' : 'user', content: m.content, time: m.time,
+      }))
+    }
+  } catch { /* 未登录或云端不可用，沿用本地 */ }
+})
 
 const suggestions = [
   '我的快递到哪了？',
   '我有哪些待支付订单？',
   '我的支付记录有哪些？',
-  '分析一下平台运营情况',
-  '总结一下支付和收入情况',
-  '哪些运单需要重点关注？',
-  '现在的运力够用吗？',
-  '商品销售情况怎么样？',
+  '附近有哪些网点？',
+  '怎么下单寄快递？',
+  '支付方式有哪些？',
 ]
 
 function escapeHtml(s) {
@@ -97,27 +112,97 @@ function now() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+// 流式请求：逐块接收 delta，打字机效果；失败自动降级到普通接口
+async function askStream(question, history, onDelta) {
+  const token = localStorage.getItem('app_token') || ''
+  const resp = await fetch('/api/ai/ask/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+    body: JSON.stringify({ question, history, session_id: sessionId.value }),
+  })
+  if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buf = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const blocks = buf.split('\n\n')
+    buf = blocks.pop() || ''
+    for (const b of blocks) {
+      const line = b.split('\n').find(x => x.trim().startsWith('data:'))
+      if (!line) continue
+      let d
+      try { d = JSON.parse(line.trim().slice(5).trim()) } catch { continue }
+      if (d.error) throw new Error(d.error)
+      if (d.delta) onDelta(d.delta)
+    }
+  }
+}
+
 async function ask(q) {
   const question = (q || input.value).trim()
   if (!question || loading.value) return
   input.value = ''
   messages.value.push({ role: 'user', content: question, time: now() })
   loading.value = true
+  streaming.value = true
   await scrollBottom()
 
+  const history = messages.value.slice(-7, -1).map((m) => ({
+    role: m.role === 'ai' ? 'assistant' : 'user', content: m.content,
+  }))
+  const aiMsg = { role: 'ai', content: '', time: now(), tools: [] }
+  messages.value.push(aiMsg)
+  let full = ''
   try {
-    const history = messages.value.slice(-7, -1).map((m) => ({
-      role: m.role === 'ai' ? 'assistant' : 'user',
-      content: m.content,
-    }))
-    const { answer } = await api.post('/ai/ask', { question, history }, { timeout: 60000 })
-    messages.value.push({ role: 'ai', content: answer, time: now() })
+    await askStream(question, history, (delta) => {
+      full += delta
+      aiMsg.content = full
+      scrollBottom()
+    })
+    if (!full) throw new Error('流式返回为空')
   } catch (e) {
-    messages.value.push({ role: 'ai', content: `请求失败：${e.message}`, time: now() })
+    // 降级：普通接口一次性返回
+    aiMsg.content = ''
+    try {
+      const { answer } = await api.post('/ai/ask', { question, history, session_id: sessionId.value }, { timeout: 90000 })
+      full = answer
+      aiMsg.content = full
+    } catch (e2) {
+      full = `请求失败：${e2.message}`
+      aiMsg.content = full
+    }
   } finally {
+    streaming.value = false
     loading.value = false
     await scrollBottom()
+    // 云端留痕：拿会话 id 供下次续聊
+    try {
+      const r = await api.post('/ai/history', { question, answer: full, session_id: sessionId.value })
+      if (r.session_id) sessionId.value = r.session_id
+    } catch { /* 本地已存，忽略 */ }
   }
+}
+
+function addChip() {
+  const v = input.value.trim()
+  if (!v) return
+  customChips.value = [...new Set([...customChips.value, v])].slice(0, 8)
+  localStorage.setItem(`${MEM_KEY}_chips`, JSON.stringify(customChips.value))
+  input.value = ''
+}
+
+function removeChip(s) {
+  customChips.value = customChips.value.filter(x => x !== s)
+  localStorage.setItem(`${MEM_KEY}_chips`, JSON.stringify(customChips.value))
+}
+
+async function sendFeedback(m, rating) {
+  if (!m.id) return
+  m.feedback = rating
+  try { await api.post('/ai/feedback', null, { params: { message_id: m.id, rating } }) } catch { /* ignore */ }
 }
 </script>
 
@@ -127,30 +212,38 @@ async function ask(q) {
       <div class="hero-ico">✦</div>
       <div class="hero-text">
         <h1>智运小助手</h1>
-        <p>平台全量数据 + 我的快递，一句话完成分析与总结</p>
+        <p>实时查快递 · 懂业务知识 · 边说边答</p>
       </div>
     </header>
 
     <div ref="listEl" class="chat-list">
       <div v-if="!messages.length" class="welcome">
         <div class="hello">你好，我是智运小助手 👋</div>
-        <div class="sub">可问平台实时概况，也可问你自己的快递和支付记录</div>
-        <div class="scope-note">平台数据为汇总和近期记录；个人数据仅显示当前登录账号的订单</div>
+        <div class="sub">会查数据、懂业务知识，还能直接帮你查运单和网点</div>
+        <div class="scope-note">回答基于实时数据与业务知识库；个人数据仅显示当前登录账号的订单</div>
         <div class="chips">
           <button v-for="s in suggestions" :key="s" class="chip" @click="ask(s)">{{ s }}</button>
+          <button v-for="s in customChips" :key="'c'+s" class="chip custom" @click="ask(s)">{{ s }} <i @click.stop="removeChip(s)">×</i></button>
         </div>
+        <div class="chip-add"><input v-model="input" placeholder="添加常用问题…" @keyup.enter="addChip" /><button @click="addChip">＋ 添加</button></div>
       </div>
 
       <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
         <div class="avatar" :class="m.role">{{ m.role === 'ai' ? '✦' : '我' }}</div>
-        <div class="bubble" :class="m.role">
-          <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content)"></div>
-          <template v-else>{{ m.content }}</template>
+        <div class="bubble-wrap">
+          <div class="bubble" :class="m.role">
+            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming ? '…' : ''))"></div>
+            <template v-else>{{ m.content }}</template>
+          </div>
+          <div v-if="m.role === 'ai' && !streaming && m.content" class="fb">
+            <button :class="{ on: m.feedback === 'up' }" @click="sendFeedback(m, 'up')">▲ 有用</button>
+            <button :class="{ on: m.feedback === 'down' }" @click="sendFeedback(m, 'down')">▼ 待改进</button>
+          </div>
         </div>
         <span class="time">{{ m.time }}</span>
       </div>
 
-      <div v-if="loading" class="msg ai">
+      <div v-if="loading && streaming && (!messages.length || messages[messages.length-1].content === '')" class="msg ai">
         <div class="avatar ai">✦</div>
         <div class="bubble ai typing"><span></span><span></span><span></span></div>
       </div>
@@ -204,8 +297,16 @@ async function ask(q) {
   padding: 7px 12px; font-size: 12px; color: #475569; cursor: pointer;
 }
 .chip:hover { border-color: #6366f1; color: #4f46e5; background: #eef2ff; }
+.chip.custom i { font-style: normal; color: #94a3b8; margin-left: 4px; }
+.chip-add { display: flex; gap: 6px; justify-content: center; margin-top: 10px; }
+.chip-add input { flex: 1; max-width: 220px; height: 32px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0 10px; font-size: 12px; outline: none; }
+.chip-add button { height: 32px; padding: 0 10px; border: 1px solid #c7d2fe; border-radius: 8px; background: #eef2ff; color: #4f46e5; font-size: 12px; }
 
 .msg { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 14px; }
+.bubble-wrap { max-width: 78%; }
+.fb { display: flex; gap: 6px; margin-top: 4px; }
+.fb button { border: none; background: transparent; color: #9ca3af; font-size: 11px; padding: 2px 4px; }
+.fb button.on { color: #4f46e5; font-weight: 600; }
 .msg.user { flex-direction: row-reverse; }
 .avatar {
   width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
@@ -215,7 +316,7 @@ async function ask(q) {
 .avatar.ai { background: #eef2ff; color: #6366f1; }
 .avatar.user { background: #4f46e5; color: #fff; }
 .bubble {
-  max-width: 78%; padding: 10px 12px; border-radius: 12px;
+  width: 100%; padding: 10px 12px; border-radius: 12px;
   font-size: 14px; line-height: 1.7; word-break: break-word;
 }
 .bubble.ai { background: #f5f6fa; border: 1px solid #e8ecf3; border-bottom-left-radius: 4px; }

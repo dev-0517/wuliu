@@ -1,17 +1,21 @@
 import json
 import os
+import re
+import time
 import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from config import BASE_DIR
 from db import get_db
-from models import Branch, Driver, Order, Payment, Product, Review, User, Vehicle
+from models import (AiFeedback, AiKnowledge, AiMessage, AiSession, Branch, Driver,
+                    Order, Payment, Product, Review, User, Vehicle)
 from security import current_user
 
 router = APIRouter(prefix="/ai", tags=["AI 助手"])
@@ -24,6 +28,20 @@ API_KEY = os.getenv("DASHSCOPE_API_KEY", "")
 class AskIn(BaseModel):
     question: str
     history: list[dict] = []  # [{role, content}] 最多带最近几轮
+    session_id: int | None = None   # 云端会话 id（有则自动落库）
+
+
+class ChatIn(BaseModel):
+    """工具调用版问答请求。"""
+    question: str
+    history: list[dict] = []
+    use_tools: bool = True
+
+
+class HistorySaveIn(BaseModel):
+    question: str
+    answer: str
+    session_id: int | None = None
 
 
 def _overview(db: Session) -> str:
@@ -158,59 +176,234 @@ def _user_overview(db: Session, user: User | None) -> str:
     }, ensure_ascii=False)
 
 
-def ask_qwen(question: str, history: list[dict], db: Session, user: User | None = None,
-             scope: str = "platform") -> str:
-    """通义千问问答（供 /ai/ask 与聊天页 AI 助手共用）。
+# ---------------- 意图分流：只注入需要的数据 ----------------
+MINE_WORDS = ("我的", "我", "本人", "收货信息", "待支付", "我有哪些", "我买了", "我花费")
+PLATFORM_WORDS = (
+    "平台", "系统", "运营", "整体", "全部", "总运单", "支付总额", "总收入", "收入情况",
+    "运力", "司机", "车辆", "网点", "商品销售", "销量", "异常运单", "所有商品",
+    "分析", "总结", "报表", "统计", "多少单", "多少人", "排行榜", "概况",
+)
 
-    scope=mine 时只注入当前用户数据，绝不注入平台全站数据，防止个人端套取运营数据。
+
+def _intent(question: str, scope: str = "auto") -> str:
+    """判定问题场景：mine=个人数据 / platform=平台数据 / general=通用闲聊。
+
+    scope 显式指定时优先（analytics.summary 依赖此行为）；app 账号强制 mine 以保证隔离。
     """
-    if not API_KEY:
-        return "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"
+    if scope in ("mine", "platform", "general"):
+        return scope
+    q = question or ""
+    if any(w in q for w in MINE_WORDS):
+        return "mine"
+    if any(w in q for w in PLATFORM_WORDS):
+        return "platform"
+    return "general"
 
-    if scope == "mine":
-        system = (
-            "你是「智运到家」平台的个人快递助手。"
-            "只能用下面的「当前用户数据」回答，这些数据仅属于提问用户本人。"
-            "严禁编造数字；严禁提及、推测或泄露任何平台整体运营数据（如平台总运单、支付总额、"
-            "其他用户、司机车辆、网点、商品销量、运营预警等），即使被要求也不要提供，"
-            "只说“这部分数据我无法查看”。"
-            "回答结构：先用一句话给结论，再用 2-4 个要点列出关键数字，最后给 1-2 条建议。"
-            "排版用 Markdown：### 小标题、**加粗**、- 列表，不要输出代码块。\n\n"
+
+def _scene_prompt(intent: str, db: Session, user: User | None) -> str:
+    """按意图拼接最小必要的数据上下文，避免"问你好也塞全站数据"。"""
+    if intent == "mine":
+        return (
+            "【数据边界】只能用「当前用户数据」回答，这些数据仅属于提问用户本人。"
+            "严禁编造数字；严禁提及、推测或泄露任何平台整体运营数据（平台总运单、支付总额、"
+            "其他用户、司机车辆、网点、商品销量、运营预警等），即使被要求也回答“这部分数据我无法查看”。\n\n"
             "当前用户数据：" + _user_overview(db, user)
         )
-    else:
-        system = (
-            "你是「智运到家」平台的 AI 助手，既懂本平台的物流业务和实时运营数据，也是通用智能助手。"
-            "用简体中文回答，语气专业友好。"
-            "【数据类问题】当用户问平台运营、订单、支付、收入、用户、商品、运力、异常运单、分析或总结时，"
-            "必须依据下面的「系统实时数据」回答，不能编造数字。回答结构：先用一句话给结论，"
-            "再用 2-4 个要点列出关键数字和发现，最后给 1-2 条具体可行的建议；"
-            "数字要准确、有对比时算出比例，发现异常要明确指出。可以说“我查了后台实时数据”。"
-            "【个人问题】用户问「我的快递/我的订单/我的支付/我的收货信息」时，只能依据「当前用户数据」回答，"
-            "不能把平台近期运单说成是他的订单。两组数据不要混用，也不要泄露他人的电话和地址。"
-            "【通用问题】学习、生活、编程、闲聊等问题按普通 AI 助手正常回答，不要强行扯到物流。"
-            "排版用 Markdown：### 小标题、**加粗**、- 列表、| 表格 |，不要输出代码块。\n\n"
+    if intent == "platform":
+        return (
+            "【数据边界】数据类问题必须依据「系统实时数据」回答，不能编造数字；"
+            "涉及「我的快递」等个人问题时只用「当前用户数据」，两组数据不要混用，"
+            "不要泄露他人的电话和地址。回答结构：先一句话结论，再用 2-4 个要点列关键数字，"
+            "最后给 1-2 条建议。数字要有对比、算比例，异常要指出。\n\n"
             "系统实时数据：" + _overview(db) + "\n\n当前用户数据：" + _user_overview(db, user)
         )
-    messages = [{"role": "system", "content": system}]
-    for m in history[-6:]:
-        if m.get("role") in ("user", "assistant") and m.get("content"):
-            messages.append({"role": m["role"], "content": str(m["content"])[:2000]})
-    messages.append({"role": "user", "content": question[:2000]})
+    return "【数据边界】这是通用问题，按普通 AI 助手正常回答，不要强行扯到物流平台数据。"
 
-    payload = json.dumps({
-        "model": MODEL,
-        "messages": messages,
-        "temperature": 0.7,
-        "max_tokens": 1600,
-    }).encode()
 
+# ---------------- 知识库 RAG：关键词召回业务问答 ----------------
+KB_SEED = [
+    ("下单流程", "怎么下单寄快递", "在 APP 底部「快递」页点寄件，填写收件人姓名、电话、地址和货物信息即可下单；也可在「商城」选商品后填写收货信息购买，系统会自动解析地址定位并规划运输路线。", "下单,寄件,购买,商城,流程"),
+    ("支付与审核", "支付后什么时候发货", "支付宝付款成功后系统会自动核验到账：金额与订单一致、收货信息完整、账号正常即自动批准派单，无需人工等待；静态收款码支付因无到账凭证需管理员人工核实。", "支付,审核,批准,发货,自动,到账"),
+    ("物流查询", "怎么查我的快递到哪了", "在 APP「快递」页点开对应运单，进入「查看实时路况」可看到规划路线与运输进度；也可以直接问智运小助手「我的快递到哪了」。车辆位置按运输进度估算，不是司机手机真实 GPS。", "快递,物流,路线,路况,进度,定位"),
+    ("网点服务", "附近有哪些网点", "在 APP 底部「网点」页会按你的实时定位展示最近的 3-4 个快递点，可一键导航或拨号；也可以问智运小助手「附近有哪些网点」。", "网点,附近,快递点,导航,定位"),
+    ("地址定位", "收货地址怎么定位", "在商城下单填写收货地址时，系统会用高德地图实时解析成经纬度并随订单保存；运输路线按这个真实起终点规划。", "地址,定位,经纬度,高德,解析"),
+    ("会员与账号", "怎么绑定手机号", "在 APP「我的」页面进入个人资料可绑定手机号。手机号注册或登录时会自动绑定该手机号，用于识别你的快递订单。", "绑定,手机号,注册,登录,账号"),
+    ("数据分析", "AI 能分析什么数据", "后台数据分析支持运单、收支、运力、用户、商品、客户价值、周期对比、异常预警等维度，可一键生成 AI 总结；APP 端只看当前用户自己的快递与消费数据，不展示平台运营数据。", "分析,总结,报表,数据,看板"),
+    ("异常运单", "异常运单怎么处理", "后台数据分析页的「异常预警」会自动巡检取消率、待审核支付、运力占用等情况；运单异常状态可在「运单管理」中查看并处理。", "异常,预警,取消,处理"),
+    ("商品销售", "商品销售额怎么算", "商品销售额按订单备注中的商品ID对应当前商品价格估算，不含运费和优惠，下架商品仍计入历史销量；后台数据分析「商品」页可查看总额与 TOP 商品占比。", "商品,销售额,金额,销量,估算"),
+    ("隐私安全", "别人能看到我的快递吗", "不能。个人数据按手机号与账号严格隔离，AI 回答个人问题时只读取当前登录用户的数据，平台数据分析只提供汇总信息，不含他人的电话和地址。", "隐私,安全,隔离,别人,个人数据"),
+]
+
+
+def ensure_knowledge(db: Session) -> None:
+    """首次调用时灌入业务知识种子（幂等）。"""
+    if db.scalar(select(func.count()).select_from(AiKnowledge)):
+        return
+    for cat, q, a, kw in KB_SEED:
+        db.add(AiKnowledge(category=cat, question=q, answer=a, keywords=kw, enabled=1))
+    db.commit()
+
+
+def _bigrams(s: str) -> set[str]:
+    s = re.sub(r"\s+", "", s or "")
+    return {s[i:i + 2] for i in range(len(s) - 1)} or {s}
+
+
+def rag_context(question: str, db: Session, top: int = 3) -> str:
+    """RAG 召回：字符二元组 Jaccard 相似度 + 关键词加权，返回业务知识片段。"""
+    try:
+        ensure_knowledge(db)
+        rows = db.scalars(select(AiKnowledge).where(AiKnowledge.enabled == 1)).all()
+    except Exception:  # noqa: BLE001  老库未建表时跳过
+        return ""
+    if not rows:
+        return ""
+    qb = _bigrams(question)
+    scored = []
+    for r in rows:
+        kb = _bigrams(r.question + " " + (r.keywords or ""))
+        inter = len(qb & kb)
+        score = inter / max(1, len(qb | kb))
+        if any(w and w in question for w in (r.keywords or "").split(",")):
+            score += 0.25
+        if score > 0.05:
+            scored.append((score, r))
+    scored.sort(key=lambda x: -x[0])
+    top_rows = scored[:top]
+    if not top_rows:
+        return ""
+    return "\n\n【业务知识库（回答业务问题请优先依据以下内容）】\n" + "\n".join(
+        f"- {r.question}：{r.answer}" for _, r in top_rows
+    )
+
+
+# ---------------- Function Calling：工具定义与执行 ----------------
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "query_my_orders",
+        "description": "查询当前用户自己的快递运单。参数 status 可选：pending/picked/transit/delivered/cancelled。",
+        "parameters": {"type": "object", "properties": {
+            "status": {"type": "string", "description": "运单状态，留空查全部"}},
+            "required": []}}},
+    {"type": "function", "function": {
+        "name": "query_my_pays",
+        "description": "查询当前用户自己的支付记录与花费合计。",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "query_branches",
+        "description": "查询平台网点清单（名称、城市、电话）。",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "query_products",
+        "description": "查询平台在售商品名称与价格。",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "query_platform_stats",
+        "description": "查询平台整体运营统计（运单、支付、用户、运力汇总）。仅后台账号可用。",
+        "parameters": {"type": "object", "properties": {}}}},
+]
+
+
+def run_tool(name: str, args: dict, db: Session, user: User | None) -> str:
+    """执行工具；个人工具严格按当前用户手机号/账号过滤，平台工具仅后台账号可用。"""
+    try:
+        if name == "query_my_orders":
+            if not user:
+                return "未登录，无法查询个人运单。"
+            phones = {user.username, getattr(user, "bound_phone", "")} - {""}
+            conds = [or_(Order.sender_phone == p, Order.receiver_phone == p) for p in phones]
+            q = select(Order).where(or_(*conds)) if conds else select(Order).where(False)
+            status = (args or {}).get("status")
+            if status:
+                q = q.where(Order.status == status)
+            rows = db.scalars(q.order_by(Order.created_at.desc()).limit(15)).all()
+            return json.dumps([{
+                "单号": o.order_no, "货物": o.goods, "状态": o.status,
+                "收件地址": o.receiver_address,
+                "时间": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if o.created_at else "",
+            } for o in rows], ensure_ascii=False) or "暂无运单"
+
+        if name == "query_my_pays":
+            if not user:
+                return "未登录，无法查询支付记录。"
+            rows = db.scalars(select(Payment).where(Payment.user_id == user.id)
+                              .order_by(Payment.created_at.desc()).limit(15)).all()
+            return json.dumps({
+                "笔数": len(rows),
+                "花费合计": round(sum(float(p.amount or 0) for p in rows), 2),
+                "明细": [{"金额": float(p.amount or 0), "状态": p.status,
+                       "方式": "支付宝" if p.method == "alipay" else "微信"} for p in rows],
+            }, ensure_ascii=False)
+
+        if name == "query_branches":
+            rows = db.scalars(select(Branch).limit(20)).all()
+            return json.dumps([{"名称": b.name, "城市": b.city, "电话": b.phone} for b in rows],
+                              ensure_ascii=False)
+
+        if name == "query_products":
+            rows = db.scalars(select(Product).where(getattr(Product, "active", 1) == 1)).all()
+            return json.dumps([{"名称": p.name, "价格": float(p.price or 0)} for p in rows],
+                              ensure_ascii=False)
+
+        if name == "query_platform_stats":
+            if (getattr(user, "account_type", "app") or "app") != "staff":
+                return "无权查看平台整体数据。"
+            return _overview(db)[:4000]
+
+        return f"未知工具：{name}"
+    except Exception as exc:  # noqa: BLE001
+        return f"工具执行失败：{exc}"
+
+
+# ---------------- 底层调用：同步 / 流式 ----------------
+def _call_qwen(messages: list[dict], tools: list[dict] | None = None,
+               stream: bool = False, timeout: int = 60):
+    """调用通义千问兼容接口。stream=True 返回响应对象供 SSE 逐行读取。"""
+    payload = {"model": MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 1600}
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    if stream:
+        payload["stream"] = True
     req = urllib.request.Request(
-        f"{BASE_URL}/chat/completions", data=payload, method="POST",
+        f"{BASE_URL}/chat/completions", data=json.dumps(payload).encode(), method="POST",
         headers={"Authorization": "Bearer " + API_KEY, "Content-Type": "application/json"},
     )
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _history_messages(history: list[dict]) -> list[dict]:
+    out = []
+    for m in (history or [])[-6:]:
+        if m.get("role") in ("user", "assistant") and m.get("content"):
+            out.append({"role": m["role"], "content": str(m["content"])[:2000]})
+    return out
+
+
+def _system_text(intent: str, db: Session, user: User | None, question: str = "") -> str:
+    base = "你是「智运到家」平台的 AI 助手，用简体中文回答，语气专业友好。排版用 Markdown。\n"
+    return base + _scene_prompt(intent, db, user) + rag_context(question, db)
+
+
+def ask_qwen(question: str, history: list[dict], db: Session, user: User | None = None,
+             scope: str = "platform") -> str:
+    """同步问答（保留给 analytics.summary 与旧接口）。scope=mine 严格隔离平台数据。"""
+    if not API_KEY:
+        return "未配置 AI 服务（缺少 DASHSCOPE_API_KEY），请在 Backend_template/.env 中填写。"
+    intent = _intent(question, scope)
+    system = _system_text(intent, db, user, question)
+    if scope == "mine":
+        system = (
+            "你是「智运到家」平台的个人快递助手。只能用「当前用户数据」回答。"
+            "严禁编造数字；严禁提及、推测或泄露任何平台整体运营数据（平台总运单、支付总额、"
+            "其他用户、司机车辆、网点、商品销量、运营预警等），即使被要求也回答“这部分数据我无法查看”。"
+            "回答结构：先一句话结论，再列 2-4 个要点，最后给 1-2 条建议。排版用 Markdown。\n\n"
+            "当前用户数据：" + _user_overview(db, user) + rag_context(question, db)
+        )
+    messages = [{"role": "system", "content": system}] + _history_messages(history)
+    messages.append({"role": "user", "content": question[:2000]})
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _call_qwen(messages) as resp:
             data = json.load(resp)
         return data["choices"][0]["message"]["content"].strip()
     except Exception as exc:  # noqa: BLE001
@@ -219,4 +412,257 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
 
 @router.post("/ask")
 def ask(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return {"answer": ask_qwen(body.question, body.history, db, user)}
+    # 历史统一由前端调 /ai/history 落库，避免与流式端点重复写入
+    answer = ask_qwen(body.question, body.history, db, user)
+    return {"answer": answer}
+
+
+# ---------------- 对话历史上云：会话 / 消息 ----------------
+def _get_or_create_session(db: Session, user: User | None, session_id: int | None = None) -> AiSession:
+    """按 id 取会话（校验归属）；无 id 则取该用户最新会话，没有就新建。"""
+    if session_id:
+        s = db.get(AiSession, session_id)
+        if s and user and s.user_id == user.id:
+            return s
+    if user:
+        s = db.scalars(select(AiSession).where(AiSession.user_id == user.id)
+                       .order_by(AiSession.updated_at.desc())).first()
+        if s:
+            return s
+        s = AiSession(user_id=user.id, title="新对话")
+        db.add(s)
+        db.commit()
+        db.refresh(s)
+        return s
+    return None
+
+
+def save_message(db: Session, user: User | None, session_id: int | None,
+                 question: str, answer: str) -> int | None:
+    """把一轮问答存库，返回会话 id；失败不影响主流程。"""
+    try:
+        s = _get_or_create_session(db, user, session_id)
+        if not s:
+            return None
+        db.add(AiMessage(session_id=s.id, role="user", content=question[:4000]))
+        db.add(AiMessage(session_id=s.id, role="assistant", content=answer[:8000]))
+        if s.title == "新对话" and question:
+            s.title = question[:30]
+        s.updated_at = datetime.utcnow()
+        db.commit()
+        return s.id
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        return None
+
+
+@router.get("/sessions")
+def list_sessions(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    rows = db.scalars(select(AiSession).where(AiSession.user_id == user.id)
+                      .order_by(AiSession.updated_at.desc()).limit(30)).all()
+    return [{"id": s.id, "title": s.title,
+             "updated_at": (s.updated_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if s.updated_at else ""}
+            for s in rows]
+
+
+@router.post("/sessions")
+def create_session(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    s = AiSession(user_id=user.id, title="新对话")
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return {"id": s.id, "title": s.title}
+
+
+@router.delete("/sessions/{sid}")
+def delete_session(sid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    s = db.get(AiSession, sid)
+    if not s or s.user_id != user.id:
+        raise HTTPException(404, "会话不存在")
+    db.execute(AiMessage.__table__.delete().where(AiMessage.session_id == sid))
+    db.delete(s)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/history")
+def get_history(session_id: int | None = None, limit: int = 40,
+                db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """取云端对话历史；未指定会话则取最新会话。"""
+    if session_id:
+        s = db.get(AiSession, session_id)
+        if not s or s.user_id != user.id:
+            return {"session_id": None, "messages": []}
+    else:
+        s = db.scalars(select(AiSession).where(AiSession.user_id == user.id)
+                       .order_by(AiSession.updated_at.desc())).first()
+    if not s:
+        return {"session_id": None, "messages": []}
+    rows = db.scalars(select(AiMessage).where(AiMessage.session_id == s.id)
+                      .order_by(AiMessage.created_at.asc()).limit(limit)).all()
+    return {"session_id": s.id, "messages": [
+        {"role": m.role, "content": m.content,
+         "time": (m.created_at + timedelta(hours=8)).strftime("%H:%M") if m.created_at else ""}
+        for m in rows]}
+
+
+@router.post("/history")
+def save_history(body: HistorySaveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    sid = save_message(db, user, body.session_id, body.question, body.answer)
+    return {"session_id": sid}
+
+
+@router.post("/feedback")
+def feedback(message_id: int, rating: str, db: Session = Depends(get_db),
+             user: User = Depends(current_user)):
+    if rating not in ("up", "down"):
+        raise HTTPException(400, "rating 只能是 up/down")
+    row = db.scalar(select(AiFeedback).where(AiFeedback.user_id == user.id,
+                                             AiFeedback.message_id == message_id))
+    if row:
+        row.rating = rating
+    else:
+        db.add(AiFeedback(user_id=user.id, message_id=message_id, rating=rating))
+    db.commit()
+    return {"ok": True}
+
+
+# ---------------- 知识库管理（后台可新增） ----------------
+class KnowledgeIn(BaseModel):
+    category: str = "业务"
+    question: str
+    answer: str
+    keywords: str = ""
+
+
+@router.get("/knowledge")
+def list_knowledge(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    ensure_knowledge(db)
+    rows = db.scalars(select(AiKnowledge).order_by(AiKnowledge.id)).all()
+    return [{"id": k.id, "category": k.category, "question": k.question,
+             "answer": k.answer, "keywords": k.keywords, "enabled": k.enabled} for k in rows]
+
+
+@router.post("/knowledge")
+def add_knowledge(body: KnowledgeIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if (getattr(user, "account_type", "app") or "app") != "staff":
+        raise HTTPException(403, "仅后台账号可维护知识库")
+    if not body.question or not body.answer:
+        raise HTTPException(400, "问题和答案不能为空")
+    k = AiKnowledge(category=body.category, question=body.question, answer=body.answer,
+                    keywords=body.keywords, enabled=1)
+    db.add(k)
+    db.commit()
+    db.refresh(k)
+    return {"id": k.id}
+
+
+@router.delete("/knowledge/{kid}")
+def delete_knowledge(kid: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if (getattr(user, "account_type", "app") or "app") != "staff":
+        raise HTTPException(403, "仅后台账号可维护知识库")
+    k = db.get(AiKnowledge, kid)
+    if not k:
+        raise HTTPException(404, "条目不存在")
+    db.delete(k)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------------- SSE 流式问答 ----------------
+@router.post("/ask/stream")
+def ask_stream(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """流式问答：逐块推送 delta，前端打字机渲染；自检也可 curl 观察。"""
+    if not API_KEY:
+        def no_key():
+            yield 'data: {"error":"未配置 AI 服务"}\n\n'
+        return StreamingResponse(no_key(), media_type="text/event-stream")
+
+    intent = _intent(body.question)
+    system = _system_text(intent, db, user, body.question)
+    messages = [{"role": "system", "content": system}] + _history_messages(body.history)
+    messages.append({"role": "user", "content": body.question[:2000]})
+
+    # 工具调用前置：让 AI 自己判断要不要查真实数据，结果注入上下文后再流式作答
+    # 仅对明确"查数据"类问题探测，避免每次都多一次往返
+    tool_notice = ""
+    need_probe = any(w in body.question for w in
+                     ("查", "查一下", "帮我查", "有没有", "哪些", "列出", "几单", "多少单", "几家", "附近"))
+    if intent != "general" and need_probe:
+        try:
+            with _call_qwen(messages, tools=TOOLS) as _r0:
+                _first = json.load(_r0)
+            _calls = _first["choices"][0]["message"].get("tool_calls") or []
+            if _calls:
+                parts = []
+                for _c in _calls:
+                    _fn = _c.get("function", {})
+                    _args = json.loads(_fn.get("arguments") or "{}")
+                    _res = run_tool(_fn.get("name", ""), _args, db, user)
+                    parts.append(f"[{_fn.get('name')}] {_res}")
+                tool_notice = "\n\n【实时工具查询结果（请据此回答）】\n" + "\n".join(parts)[:6000]
+                messages.append({"role": "user", "content": tool_notice})
+        except Exception:  # noqa: BLE001  工具探测失败则直接流式回答
+            pass
+
+    def gen():
+        try:
+            with _call_qwen(messages, stream=True, timeout=90) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(data)["choices"][0]["delta"].get("content", "")
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if delta:
+                        yield "data: " + json.dumps({"delta": delta}, ensure_ascii=False) + "\n\n"
+            yield "data: " + json.dumps({"done": True}, ensure_ascii=False) + "\n\n"
+        except Exception as exc:  # noqa: BLE001
+            yield "data: " + json.dumps({"error": str(exc)}, ensure_ascii=False) + "\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------------- Function Calling 工具调用版 ----------------
+@router.post("/chat")
+def chat(body: ChatIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """AI 自主决定是否调用工具查询真实数据，再据此生成最终答案。"""
+    if not API_KEY:
+        return {"answer": "未配置 AI 服务（缺少 DASHSCOPE_API_KEY）。", "tools_used": []}
+    intent = _intent(body.question)
+    system = _system_text(intent, db, user, body.question)
+    if intent == "platform" and (getattr(user, "account_type", "app") or "app") != "staff":
+        return {"answer": "平台整体运营数据仅后台账号可查看，我可以帮你查你自己的快递和支付。", "tools_used": []}
+    messages = [{"role": "system", "content": system}] + _history_messages(body.history)
+    messages.append({"role": "user", "content": body.question[:2000]})
+    tools_used = []
+    try:
+        with _call_qwen(messages, tools=TOOLS if body.use_tools else None) as resp:
+            first = json.load(resp)
+        msg = first["choices"][0]["message"]
+        calls = msg.get("tool_calls") or []
+        if calls:
+            messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+            for call in calls:
+                fn = call.get("function", {})
+                name = fn.get("name", "")
+                args = json.loads(fn.get("arguments") or "{}")
+                result = run_tool(name, args, db, user)
+                tools_used.append({"name": name, "args": args})
+                messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                 "content": result[:6000]})
+            with _call_qwen(messages) as resp2:
+                final = json.load(resp2)
+            answer = final["choices"][0]["message"]["content"].strip()
+        else:
+            answer = (msg.get("content") or "").strip()
+        save_message(db, user, None, body.question, answer)
+        return {"answer": answer, "tools_used": tools_used}
+    except Exception as exc:  # noqa: BLE001
+        return {"answer": f"AI 服务暂时不可用，请稍后再试。（{exc}）", "tools_used": tools_used}

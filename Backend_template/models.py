@@ -202,3 +202,48 @@ class Photo(Base):
     media_type: Mapped[str] = mapped_column(String(10), default="image")  # image/video
     hidden_to: Mapped[str] = mapped_column(String(500), default="")  # 逗号分隔的用户 id，对其隐藏
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AiSession(Base):
+    """AI 助手会话：对话历史上云，按用户隔离，跨设备保留。"""
+    __tablename__ = "ai_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    title: Mapped[str] = mapped_column(String(100), default="新对话")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AiMessage(Base):
+    """AI 助手消息：user/assistant，关联会话。"""
+    __tablename__ = "ai_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[int] = mapped_column(index=True)
+    role: Mapped[str] = mapped_column(String(20), default="user")
+    content: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AiKnowledge(Base):
+    """AI 知识库：业务问答条目，RAG 检索注入回答，让答案有据可依。"""
+    __tablename__ = "ai_knowledge"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(50), default="业务")
+    question: Mapped[str] = mapped_column(String(300), default="")
+    answer: Mapped[str] = mapped_column(Text, default="")
+    keywords: Mapped[str] = mapped_column(String(300), default="")  # 逗号分隔，辅助检索
+    enabled: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class AiFeedback(Base):
+    """AI 回答反馈：点赞/点踩，形成优化闭环。"""
+    __tablename__ = "ai_feedback"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True)
+    message_id: Mapped[int] = mapped_column(index=True)
+    rating: Mapped[str] = mapped_column(String(10), default="up")  # up / down
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

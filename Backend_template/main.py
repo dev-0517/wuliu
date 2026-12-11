@@ -32,6 +32,12 @@ def init_db(retries: int = 30, delay: int = 2) -> None:
         try:
             seed(db)
             ensure_extra_fleet(db)
+            # AI 知识库种子（幂等，表为空时才灌入）
+            try:
+                from routers.ai import ensure_knowledge
+                ensure_knowledge(db)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[init] 知识库初始化跳过：{exc}")
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             print(f"[init] 种子数据写入失败（不影响服务启动）：{exc}")

@@ -1,11 +1,27 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import api from '../api'
 
-const messages = ref([])        // {role:'user'|'ai', content, time}
+const messages = ref([])        // {role:'user'|'ai', content, time, id}
 const input = ref('')
 const loading = ref(false)
 const listEl = ref(null)
+const sessionId = ref(null)
+const streaming = ref(false)
+
+// 云端对话历史：跨设备保留，后台账号按 user.id 隔离
+onMounted(async () => {
+  scrollBottom()
+  try {
+    const h = await api.get('/ai/history')
+    if (h.messages && h.messages.length) {
+      sessionId.value = h.session_id
+      messages.value = h.messages.map(m => ({
+        role: m.role === 'assistant' ? 'ai' : 'user', content: m.content, time: m.time,
+      }))
+    }
+  } catch { /* 云端不可用时从空白开始 */ }
+})
 
 const suggestions = [
   '今天整体运营情况怎么样？',
@@ -73,27 +89,81 @@ function now() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
+async function askStream(question, history, onDelta) {
+  const token = localStorage.getItem('token') || ''
+  const resp = await fetch('/api/ai/ask/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+    body: JSON.stringify({ question, history, session_id: sessionId.value }),
+  })
+  if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buf = ''
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true })
+    const blocks = buf.split('\n\n')
+    buf = blocks.pop() || ''
+    for (const b of blocks) {
+      const line = b.split('\n').find(x => x.trim().startsWith('data:'))
+      if (!line) continue
+      let d
+      try { d = JSON.parse(line.trim().slice(5).trim()) } catch { continue }
+      if (d.error) throw new Error(d.error)
+      if (d.delta) onDelta(d.delta)
+    }
+  }
+}
+
 async function ask(q) {
   const question = (q || input.value).trim()
   if (!question || loading.value) return
   input.value = ''
   messages.value.push({ role: 'user', content: question, time: now() })
   loading.value = true
+  streaming.value = true
   await scrollBottom()
 
+  const history = messages.value.slice(-7, -1).map((m) => ({
+    role: m.role === 'ai' ? 'assistant' : 'user', content: m.content,
+  }))
+  const aiMsg = { role: 'ai', content: '', time: now() }
+  messages.value.push(aiMsg)
+  let full = ''
   try {
-    const history = messages.value.slice(-7, -1).map((m) => ({
-      role: m.role === 'ai' ? 'assistant' : 'user',
-      content: m.content,
-    }))
-    const { answer } = await api.post('/ai/ask', { question, history }, { timeout: 60000 })
-    messages.value.push({ role: 'ai', content: answer, time: now() })
+    await askStream(question, history, (delta) => {
+      full += delta
+      aiMsg.content = full
+      scrollBottom()
+    })
+    if (!full) throw new Error('流式返回为空')
   } catch (e) {
-    messages.value.push({ role: 'ai', content: `请求失败：${e.message}`, time: now() })
+    aiMsg.content = ''
+    try {
+      const { answer } = await api.post('/ai/ask', { question, history, session_id: sessionId.value }, { timeout: 90000 })
+      full = answer
+      aiMsg.content = full
+    } catch (e2) {
+      full = `请求失败：${e2.message}`
+      aiMsg.content = full
+    }
   } finally {
+    streaming.value = false
     loading.value = false
     await scrollBottom()
+    try {
+      const r = await api.post('/ai/history', { question, answer: full, session_id: sessionId.value })
+      if (r.session_id) sessionId.value = r.session_id
+    } catch { /* ignore */ }
   }
+}
+
+async function sendFeedback(m, rating) {
+  if (!m.id) return
+  m.feedback = rating
+  try { await api.post('/ai/feedback', null, { params: { message_id: m.id, rating } }) } catch { /* ignore */ }
 }
 </script>
 
@@ -108,7 +178,7 @@ async function ask(q) {
       </div>
       <div>
         <h3>AI 智能助手</h3>
-        <p>接入通义千问 · 实时掌握系统运单、车辆、司机与网点数据，直接用一句话提问</p>
+        <p>通义千问 · 自动查运单/网点/商品 · 业务知识库 · 流式回答</p>
       </div>
     </div>
 
@@ -126,14 +196,20 @@ async function ask(q) {
           <svg v-if="m.role === 'ai'" viewBox="0 0 24 24" width="18" height="18"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8L12 2z" fill="#6366f1"/></svg>
           <span v-else>我</span>
         </div>
-        <div class="bubble" :class="m.role">
-          <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content)"></div>
-          <template v-else>{{ m.content }}</template>
+        <div class="bubble-wrap">
+          <div class="bubble" :class="m.role">
+            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming ? '…' : ''))"></div>
+            <template v-else>{{ m.content }}</template>
+          </div>
+          <div v-if="m.role === 'ai' && !streaming && m.content" class="fb">
+            <button :class="{ on: m.feedback === 'up' }" @click="sendFeedback(m, 'up')">▲ 有用</button>
+            <button :class="{ on: m.feedback === 'down' }" @click="sendFeedback(m, 'down')">▼ 待改进</button>
+          </div>
         </div>
         <span class="time">{{ m.time }}</span>
       </div>
 
-      <div v-if="loading" class="msg ai">
+      <div v-if="loading && streaming && (!messages.length || messages[messages.length-1].content === '')" class="msg ai">
         <div class="avatar ai">
           <svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 14.4 7.2 16.9l.9-5.4L4.2 7.7l5.4-.8L12 2z" fill="#6366f1"/></svg>
         </div>
@@ -188,7 +264,11 @@ async function ask(q) {
 .avatar.ai { background: #eef2ff; }
 .avatar.user { background: var(--primary); color: #fff; }
 
-.bubble { max-width: 72%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.7; word-break: break-word; }
+.bubble-wrap { max-width: 72%; }
+.fb { display: flex; gap: 8px; margin-top: 4px; }
+.fb button { border: none; background: transparent; color: var(--muted); font-size: 11px; padding: 2px 4px; cursor: pointer; }
+.fb button.on { color: var(--primary); font-weight: 600; }
+.bubble { width: 100%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.7; word-break: break-word; }
 .bubble.ai { background: #f4f5fa; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .bubble.user { background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
 .time { font-size: 11px; color: var(--muted); flex-shrink: 0; }
