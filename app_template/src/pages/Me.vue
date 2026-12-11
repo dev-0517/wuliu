@@ -313,8 +313,8 @@ function toastMsg(msg) {
   display: flex; align-items: center; justify-content: center;
   font-size: 26px; font-weight: 700;
 }
-.hero { text-align: center; }
-.hero h1 { display: inline-flex; align-items: center; gap: 6px; }
+.hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hero h1 { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; }
 .edit-nick { font-size: 14px; color: #93c5fd; cursor: pointer; padding: 2px 4px; }
 .hero p { font-size: 12px; opacity: .8; }
 .card.group { padding: 4px 14px; }
