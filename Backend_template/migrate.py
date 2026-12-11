@@ -36,6 +36,9 @@ NEW_COLUMNS = {
     "ai_knowledge": {
         "embedding": "TEXT",
     },
+    "ai_sessions": {
+        "human_mode": "INT DEFAULT 0",
+    },
 }
 
 

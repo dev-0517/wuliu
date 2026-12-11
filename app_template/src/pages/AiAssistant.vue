@@ -1,14 +1,16 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import api from '../api'
 
-const messages = ref([])        // {role:'user'|'ai', content, time, id, tools}
+const messages = ref([])        // {role:'user'|'ai'|'agent', content, time, id, tools}
 const input = ref('')
 const loading = ref(false)
 const listEl = ref(null)
 const sessionId = ref(null)
 const streaming = ref(false)    // 当前是否正在流式输出
 const customChips = ref([])
+const humanMode = ref(false)    // 是否已转人工客服
+let pollTimer = null            // 人工模式下轮询客服回复
 
 // 本地兜底：云端历史不可用时仍能保留对话
 function storageKey() {
@@ -24,7 +26,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(MEM_KEY) || '[]')
   if (Array.isArray(saved)) {
     messages.value = saved
-      .filter(m => m && ['user', 'ai'].includes(m.role) && typeof m.content === 'string')
+      .filter(m => m && ['user', 'ai', 'agent'].includes(m.role) && typeof m.content === 'string')
       .slice(-40)
   }
 } catch { /* 忽略损坏的旧记录 */ }
@@ -34,18 +36,45 @@ watch(messages, () => {
 try { customChips.value = JSON.parse(localStorage.getItem(`${MEM_KEY}_chips`) || '[]') } catch { /* ignore */ }
 
 // 云端历史：登录后优先从数据库加载，跨设备保留
+function mapRole(role) {
+  return role === 'assistant' ? 'ai' : role === 'agent' ? 'agent' : 'user'
+}
 onMounted(async () => {
   scrollBottom()
   try {
     const h = await api.get('/ai/history')
+    sessionId.value = h.session_id || null
+    humanMode.value = !!h.human_mode
     if (h.messages && h.messages.length) {
-      sessionId.value = h.session_id
       messages.value = h.messages.map(m => ({
-        role: m.role === 'assistant' ? 'ai' : 'user', content: m.content, time: m.time,
+        role: mapRole(m.role), content: m.content, time: m.time, id: m.id,
       }))
     }
   } catch { /* 未登录或云端不可用，沿用本地 */ }
+  startPoll()
 })
+onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
+
+// 人工模式下轮询云端：拉取客服(agent)回复，按 id 增量合并，避免重复
+async function pollAgentReplies() {
+  if (!humanMode.value || !sessionId.value || loading.value) return
+  try {
+    const h = await api.get('/ai/history', { params: { session_id: sessionId.value } })
+    const cloud = (h.messages || []).filter(m => m.role === 'agent')
+    let added = false
+    for (const m of cloud) {
+      if (!messages.value.some(x => x.id && x.id === m.id)) {
+        messages.value.push({ role: 'agent', content: m.content, time: m.time, id: m.id })
+        added = true
+      }
+    }
+    if (added) { scrollBottom(); speak(cloud[cloud.length - 1].content) }
+  } catch { /* 轮询失败静默 */ }
+}
+function startPoll() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = setInterval(pollAgentReplies, 4000)
+}
 
 const suggestions = [
   '你好',
@@ -148,9 +177,24 @@ async function ask(q) {
   if (!question || loading.value) return
   input.value = ''
   messages.value.push({ role: 'user', content: question, time: now() })
+  await scrollBottom()
+
+  // 人工模式：只把消息提交给客服，不调用 AI
+  if (humanMode.value) {
+    try {
+      const r = await api.post('/ai/message', { content: question, session_id: sessionId.value })
+      if (r.session_id) sessionId.value = r.session_id
+      messages.value.push({ role: 'agent', content: '已转交人工客服，请稍候，客服会在这里回复你。', time: now(), pending: true })
+      await scrollBottom()
+      setTimeout(pollAgentReplies, 800)  // 提交后立即尝试拉取一次
+    } catch (e) {
+      messages.value.push({ role: 'agent', content: `提交失败：${e.message}`, time: now() })
+    }
+    return
+  }
+
   loading.value = true
   streaming.value = true
-  await scrollBottom()
 
   const history = messages.value.slice(-7, -1).map((m) => ({
     role: m.role === 'ai' ? 'assistant' : 'user', content: m.content,
@@ -189,6 +233,22 @@ async function ask(q) {
       const r = await api.post('/ai/history', { question, answer: full, session_id: sessionId.value })
       if (r.session_id) sessionId.value = r.session_id
     } catch { /* 本地已存，忽略 */ }
+  }
+}
+
+async function switchHuman(on) {
+  try {
+    const r = await api.post('/ai/human-mode', { enabled: on, session_id: sessionId.value })
+    sessionId.value = r.session_id || sessionId.value
+    humanMode.value = !!r.human_mode
+    messages.value.push({
+      role: 'agent', time: now(),
+      content: on ? '已转人工客服，你的后续消息会直接提交给客服，客服会尽快在这里回复。'
+                  : '已切换回 AI 助手，我可以继续为你实时查询和解答。',
+    })
+    await scrollBottom()
+  } catch (e) {
+    messages.value.push({ role: 'agent', content: `操作失败：${e.message}`, time: now() })
   }
 }
 
@@ -249,8 +309,10 @@ function speak(text) {
       <div class="hero-ico">✦</div>
       <div class="hero-text">
         <h1>智运小助手</h1>
-        <p>实时查快递 · 懂业务知识 · 边说边答</p>
+        <p>{{ humanMode ? '人工客服服务中 · 请留言' : '实时查快递 · 懂业务知识 · 边说边答' }}</p>
       </div>
+      <button class="human-toggle" :class="{ on: humanMode }" @click="switchHuman(!humanMode)"
+              :title="humanMode ? '切换回 AI 助手' : '转人工客服'">{{ humanMode ? '✕ 转回AI' : '☎ 转人工' }}</button>
       <button class="voice-toggle" :class="{ on: voiceOn }" @click="voiceOn = !voiceOn"
               :title="voiceOn ? '语音播报已开' : '语音播报已关'">{{ voiceOn ? '🔊' : '🔇' }}</button>
     </header>
@@ -268,9 +330,10 @@ function speak(text) {
       </div>
 
       <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.role">
-        <div class="avatar" :class="m.role">{{ m.role === 'ai' ? '✦' : '我' }}</div>
+        <div class="avatar" :class="m.role">{{ m.role === 'ai' ? '✦' : m.role === 'agent' ? '客' : '我' }}</div>
         <div class="bubble-wrap">
-          <div class="bubble" :class="m.role">
+          <div class="bubble" :class="[m.role, { pending: m.pending }]">
+            <span v-if="m.role === 'agent'" class="agent-label">人工客服</span>
             <div v-if="m.role === 'ai' && m.tool && !m.content" class="tool-hint">⚙ {{ m.tool }}</div>
             <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming && !m.tool ? '…' : ''))"></div>
             <template v-else>{{ m.content }}</template>
@@ -292,7 +355,7 @@ function speak(text) {
     <div class="chat-input">
       <button v-if="SpeechRec" class="mic" :class="{ on: listening }" @click="toggleListen()"
               :title="listening ? '点击停止' : '点击说话'">{{ listening ? '⏹' : '🎤' }}</button>
-      <input v-model="input" placeholder="输入你的问题…" @keyup.enter="ask()" />
+      <input v-model="input" :placeholder="humanMode ? '给人工客服留言…' : '输入你的问题…'" @keyup.enter="ask()" />
       <button :disabled="loading || !input.trim()" @click="ask()">发送</button>
     </div>
   </div>
@@ -328,6 +391,11 @@ function speak(text) {
   background: rgba(255,255,255,.18); font-size: 16px; cursor: pointer;
 }
 .voice-toggle.on { background: rgba(255,255,255,.32); }
+.human-toggle {
+  flex-shrink: 0; padding: 0 9px; height: 34px; border: none; border-radius: 10px;
+  background: rgba(255,255,255,.18); color: #fff; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.human-toggle.on { background: rgba(255,255,255,.9); color: #4f46e5; font-weight: 600; }
 
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto;
@@ -368,6 +436,10 @@ function speak(text) {
 }
 .bubble.ai { background: #f5f6fa; border: 1px solid #e8ecf3; border-bottom-left-radius: 4px; }
 .bubble.user { background: #4f46e5; color: #fff; border-bottom-right-radius: 4px; }
+.bubble.agent { background: #e7f7ef; border: 1px solid #a7dfc4; border-bottom-left-radius: 4px; }
+.bubble.pending { opacity: .75; font-style: italic; }
+.agent-label { display: block; font-size: 10px; color: #059669; font-weight: 600; margin-bottom: 3px; }
+.avatar.agent { background: #10b981; }
 .tool-hint { font-size: 12px; color: #4f46e5; padding: 2px 0; }
 .time { font-size: 10px; color: #9ca3af; flex-shrink: 0; }
 .bubble.typing { display: flex; gap: 5px; padding: 13px 15px; }

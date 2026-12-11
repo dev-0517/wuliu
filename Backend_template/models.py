@@ -211,12 +211,13 @@ class AiSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(index=True)
     title: Mapped[str] = mapped_column(String(100), default="新对话")
+    human_mode: Mapped[int] = mapped_column(Integer, default=0)  # 1=已转人工，由客服接管
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
 class AiMessage(Base):
-    """AI 助手消息：user/assistant，关联会话。"""
+    """AI 助手消息：user/assistant/agent(客服人工回复)，关联会话。"""
     __tablename__ = "ai_messages"
 
     id: Mapped[int] = mapped_column(primary_key=True)

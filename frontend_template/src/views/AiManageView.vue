@@ -1,17 +1,22 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import api from '../api'
 
-const tab = ref('chat')  // chat | audit
+const tab = ref('chat')  // chat | pending | audit
 const conversations = ref([])
+const pending = ref([])
 const audit = ref([])
 const search = ref('')
 const error = ref('')
+const notice = ref('')
 
-// 对话监控：左侧会话列表 + 右侧完整问答
+// 对话监控：左侧会话列表 + 右侧完整问答 + 客服手动回复
 const selected = ref(null)
 const detail = ref(null)
 const loadingDetail = ref(false)
+const replyText = ref('')
+const sending = ref(false)
+const msgListEl = ref(null)
 
 async function loadConversations() {
   try {
@@ -19,12 +24,18 @@ async function loadConversations() {
     error.value = ''
   } catch (e) { error.value = e.message }
 }
+async function loadPending() {
+  try { pending.value = await api.get('/ai/agent/pending'); error.value = '' }
+  catch (e) { error.value = e.message }
+}
 async function loadAudit() {
   try { audit.value = await api.get('/ai/audit'); error.value = '' }
   catch (e) { error.value = e.message }
 }
 function load() {
+  notice.value = ''
   if (tab.value === 'chat') loadConversations()
+  else if (tab.value === 'pending') loadPending()
   else loadAudit()
 }
 onMounted(load)
@@ -33,13 +44,46 @@ async function openConversation(s) {
   selected.value = s
   loadingDetail.value = true
   detail.value = null
-  try { detail.value = await api.get(`/ai/conversations/${s.session_id}`) }
-  catch (e) { error.value = e.message }
+  replyText.value = ''
+  try {
+    detail.value = await api.get(`/ai/conversations/${s.session_id}`)
+    await nextTick()
+    if (msgListEl.value) msgListEl.value.scrollTop = msgListEl.value.scrollHeight
+  } catch (e) { error.value = e.message }
   loadingDetail.value = false
 }
 
+// 手动打开某会话的人工模式（若用户尚未转人工）
+async function openHumanMode() {
+  if (!detail.value) return
+  try {
+    await api.post('/ai/human-mode', { enabled: true, session_id: detail.value.session_id })
+    detail.value.human_mode = true
+    await loadConversations()
+    notice.value = '已转为人工客服，后续该会话不再由 AI 自动回复'
+  } catch (e) { error.value = e.message }
+}
+
+async function sendReply() {
+  const text = replyText.value.trim()
+  if (!text || !detail.value || sending.value) return
+  sending.value = true
+  try {
+    await api.post(`/ai/conversations/${detail.value.session_id}/reply`, { content: text })
+    replyText.value = ''
+    await openConversation(selected.value)   // 刷新对话，看到刚发的回复
+    await loadConversations()
+    if (tab.value === 'pending') await loadPending()
+    notice.value = '回复已发送，用户端可见'
+  } catch (e) { error.value = e.message }
+  sending.value = false
+}
+
 function renderText(s) {
-  return (s || '').replace(/\n/g, '<br>')
+  return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')
+}
+function roleLabel(role) {
+  return role === 'user' ? '用户' : role === 'agent' ? '客服' : 'AI'
 }
 function toolsText(s) {
   try { return (JSON.parse(s || '[]')).map(x => typeof x === 'string' ? x : x.name).join(', ') || '—' }
@@ -52,6 +96,9 @@ function toolsText(s) {
     <div class="head">
       <div class="tabs">
         <button :class="{ on: tab === 'chat' }" @click="tab = 'chat'; load()">全部对话</button>
+        <button :class="{ on: tab === 'pending' }" @click="tab = 'pending'; load()">
+          人工待办 <span v-if="pending.length" class="badge">{{ pending.length }}</span>
+        </button>
         <button :class="{ on: tab === 'audit' }" @click="tab = 'audit'; load()">审计日志</button>
       </div>
       <input v-if="tab === 'chat'" v-model="search" class="search" placeholder="搜索用户 / 昵称 / 手机号"
@@ -59,23 +106,30 @@ function toolsText(s) {
     </div>
 
     <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="notice" class="notice">{{ notice }}</p>
 
-    <!-- 全部对话：客服监控 -->
-    <template v-if="tab === 'chat'">
+    <!-- 全部对话 / 人工待办：客服监控 -->
+    <template v-if="tab === 'chat' || tab === 'pending'">
       <div class="monitor">
         <div class="conv-list">
-          <h3>用户会话（{{ conversations.length }}）</h3>
-          <div v-for="s in conversations" :key="s.session_id" class="conv"
+          <h3>{{ tab === 'pending' ? '待人工回复' : '用户会话' }}（{{ (tab === 'pending' ? pending : conversations).length }}）</h3>
+          <div v-for="s in (tab === 'pending' ? pending : conversations)" :key="s.session_id" class="conv"
                :class="{ active: selected?.session_id === s.session_id }" @click="openConversation(s)">
             <div class="conv-top">
               <b>{{ s.display_name }}</b>
               <span class="time">{{ s.last_time }}</span>
             </div>
-            <div class="conv-title">{{ s.title }}</div>
+            <div class="conv-title">
+              {{ s.title }}
+              <span v-if="s.waiting || (tab === 'pending')" class="tag tag-wait">待回复</span>
+              <span v-else-if="s.human_mode" class="tag tag-human">人工中</span>
+            </div>
             <div class="conv-preview">{{ s.preview || '（暂无消息）' }}</div>
-            <div class="conv-meta">{{ s.username }} · {{ s.message_count }} 条消息</div>
+            <div v-if="tab !== 'pending'" class="conv-meta">{{ s.username }} · {{ s.message_count }} 条消息</div>
           </div>
-          <p v-if="!conversations.length" class="empty">暂无对话记录</p>
+          <p v-if="!(tab === 'pending' ? pending : conversations).length" class="empty">
+            {{ tab === 'pending' ? '暂无待回复的人工会话' : '暂无对话记录' }}
+          </p>
         </div>
 
         <div class="conv-detail">
@@ -83,20 +137,29 @@ function toolsText(s) {
             <div class="detail-head">
               <b>{{ detail.display_name }}</b>
               <span>@{{ detail.username }}</span>
+              <span v-if="detail.human_mode" class="tag tag-human">人工客服中</span>
+              <button v-else class="btn-mini" @click="openHumanMode">转人工</button>
             </div>
-            <div class="msgs">
+            <div ref="msgListEl" class="msgs">
               <div v-for="m in detail.messages" :key="m.id" class="msg" :class="m.role">
                 <div class="bubble">
-                  <span class="role">{{ m.role === 'user' ? '用户' : 'AI' }}</span>
+                  <span class="role" :class="m.role">{{ roleLabel(m.role) }}</span>
                   <div v-html="renderText(m.content)"></div>
                 </div>
                 <span class="time">{{ m.time }}</span>
               </div>
               <p v-if="!detail.messages.length" class="empty">该会话暂无消息</p>
             </div>
+            <div class="reply-box">
+              <textarea v-model="replyText" placeholder="输入回复内容，发送给用户…" rows="2"
+                        @keydown.ctrl.enter="sendReply"></textarea>
+              <button class="btn-send" :disabled="sending || !replyText.trim()" @click="sendReply">
+                {{ sending ? '发送中…' : '发送回复' }}
+              </button>
+            </div>
           </template>
           <div v-else class="detail-placeholder">
-            {{ loadingDetail ? '加载中…' : '点击左侧会话，查看用户与 AI 的完整对话' }}
+            {{ loadingDetail ? '加载中…' : '点击左侧会话，查看对话并以客服身份回复用户' }}
           </div>
         </div>
       </div>
@@ -137,12 +200,16 @@ function toolsText(s) {
   background: var(--panel); cursor: pointer; font-size: 14px;
 }
 .tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: #dc2626; color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
 .search {
   flex: 1; min-width: 200px; max-width: 320px; height: 38px;
   border: 1px solid var(--line); border-radius: 8px; padding: 0 12px;
   font-size: 13px; outline: none; background: var(--panel);
 }
 .err { color: #dc2626; font-size: 13px; }
+.notice { color: #059669; font-size: 13px; background: var(--accent-soft);
+  padding: 8px 12px; border-radius: 8px; }
 
 .monitor { display: flex; gap: 14px; align-items: flex-start; }
 .conv-list {
@@ -179,7 +246,21 @@ function toolsText(s) {
   line-height: 1.7; word-break: break-word; background: #f4f5fa; border: 1px solid var(--line);
 }
 .msg.user .bubble { background: var(--accent-soft); }
+.msg.agent .bubble { background: #e7f7ef; border-color: #a7dfc4; }
 .role { display: block; font-size: 11px; color: var(--accent); font-weight: 600; margin-bottom: 3px; }
+.role.agent { color: #059669; }
+.role.user { color: var(--accent); }
+.btn-mini { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+.reply-box { display: flex; gap: 8px; align-items: flex-end; padding-top: 10px; border-top: 1px solid var(--line); }
+.reply-box textarea { flex: 1; resize: vertical; min-height: 44px; border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; font-size: 13px; outline: none; background: var(--panel); }
+.btn-send { height: 44px; padding: 0 18px; border: none; border-radius: 8px; background: var(--accent);
+  color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.btn-send:disabled { opacity: .5; cursor: not-allowed; }
+.tag { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+.tag-wait { background: #fee2e2; color: #dc2626; }
+.tag-human { background: #d1fae5; color: #059669; }
 .detail-placeholder { color: var(--muted); text-align: center; padding: 60px 20px; font-size: 13px; }
 
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
@@ -189,6 +270,5 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { border-bottom: 1px solid var(--line); padding: 9px 10px; text-align: left; }
 th { color: var(--muted); font-weight: 600; }
 .q-cell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tag { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
 .empty { text-align: center; color: var(--muted); padding: 24px; font-size: 13px; }
 </style>

@@ -21,6 +21,7 @@ def prepare_db():
             ("users", "account_type", "VARCHAR(20) DEFAULT 'app'"),
             ("users", "bound_phone", "VARCHAR(20)"),
             ("ai_knowledge", "embedding", "TEXT"),
+            ("ai_sessions", "human_mode", "INT DEFAULT 0"),
         ]:
             if table in insp.get_table_names():
                 cols = {c["name"] for c in insp.get_columns(table)}
@@ -110,6 +111,38 @@ def main():
     print("== 7. 客服监控权限 ==")
     check("后台账号判定为 staff", ai._is_staff(staff) if staff else True)
     check("APP 账号非 staff", not ai._is_staff(app_user) if app_user else True)
+
+    print("== 8. 转人工 / 客服回复 ==")
+    from models import AiSession as Sess, AiMessage as Msg
+    test_user = app_user or staff
+    if test_user:
+        s = Sess(user_id=test_user.id, title="测试会话", human_mode=0)
+        db.add(s); db.commit(); db.refresh(s)
+        # 用户转人工
+        r = ai.human_mode(ai.HumanModeIn(enabled=True, session_id=s.id), db, test_user)
+        check("用户转人工生效", r.get("human_mode") is True)
+        check("人工会话被 AI 跳过", ai._is_human_session(db, s.id) is True)
+        # 用户留言（人工模式不调 AI）
+        ai.user_message(ai.MessageIn(content="我的快递到哪了", session_id=s.id), db, test_user)
+        cnt = db.query(Msg).filter(Msg.session_id == s.id, Msg.role == "user").count()
+        check("用户留言落库", cnt >= 1)
+        # 客服回复（本地库可能无 staff 账号，用临时对象覆盖接口逻辑）
+        from types import SimpleNamespace
+        fake_staff = staff or SimpleNamespace(id=0, account_type="staff", username="eval_staff")
+        rep = ai.agent_reply(s.id, ai.AgentReplyIn(content="已帮你加急，明天送达"), db, fake_staff)
+        check("客服回复写入 agent 消息", bool(rep.get("id")))
+        last = db.query(Msg).filter(Msg.session_id == s.id).order_by(Msg.id.desc()).first()
+        check("最新消息是客服回复", last.role == "agent", last.role)
+        check("回复后保持人工状态", ai._is_human_session(db, s.id) is True)
+        # 转回 AI
+        r2 = ai.human_mode(ai.HumanModeIn(enabled=False, session_id=s.id), db, test_user)
+        check("转回 AI 生效", r2.get("human_mode") is False)
+        check("转回后 AI 不再跳过", ai._is_human_session(db, s.id) is False)
+        # 清理测试数据
+        db.query(Msg).filter(Msg.session_id == s.id).delete()
+        db.delete(s); db.commit()
+    else:
+        check("存在可测用户", False, "库里无用户，跳过转人工用例")
 
     db.close()
     print(f"\n结果：{PASS} 通过，{FAIL} 失败")

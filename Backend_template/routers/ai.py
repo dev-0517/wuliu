@@ -39,12 +39,30 @@ class ChatIn(BaseModel):
     question: str
     history: list[dict] = []
     use_tools: bool = True
+    session_id: int | None = None
 
 
 class HistorySaveIn(BaseModel):
     question: str
     answer: str
     session_id: int | None = None
+
+
+class HumanModeIn(BaseModel):
+    """用户切换人工客服模式。"""
+    enabled: bool = True
+    session_id: int | None = None
+
+
+class MessageIn(BaseModel):
+    """人工模式下用户发单条消息（不触发 AI）。"""
+    content: str
+    session_id: int | None = None
+
+
+class AgentReplyIn(BaseModel):
+    """客服手动回复。"""
+    content: str
 
 
 def _overview(db: Session) -> str:
@@ -539,8 +557,21 @@ def ask_qwen(question: str, history: list[dict], db: Session, user: User | None 
         return f"AI 服务暂时不可用，请稍后再试。（{exc}）"
 
 
+def _is_human_session(db: Session, session_id: int | None) -> bool:
+    """会话是否已转人工（人工模式下不再自动调用 AI）。"""
+    if not session_id:
+        return False
+    s = db.get(AiSession, session_id)
+    return bool(s and getattr(s, "human_mode", 0) == 1)
+
+
+HUMAN_REPLY = "当前会话已转人工客服，你的问题已提交，客服会尽快在这里回复你。"
+
+
 @router.post("/ask")
 def ask(body: AskIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    if _is_human_session(db, body.session_id):
+        return {"answer": HUMAN_REPLY, "human": True}
     # 历史统一由前端调 /ai/history 落库，避免与流式端点重复写入
     answer = ask_qwen(body.question, body.history, db, user)
     return {"answer": answer}
@@ -627,12 +658,14 @@ def get_history(session_id: int | None = None, limit: int = 40,
                        .order_by(AiSession.updated_at.desc())).first()
     if not s:
         return {"session_id": None, "messages": []}
+    # 取最近的 limit 条（再按时间正序返回），避免客服新回复被早期消息挤掉
     rows = db.scalars(select(AiMessage).where(AiMessage.session_id == s.id)
-                      .order_by(AiMessage.created_at.asc()).limit(limit)).all()
+                      .order_by(AiMessage.created_at.desc(), AiMessage.id.desc()).limit(limit)).all()
+    rows = list(reversed(rows))
     return {"session_id": s.id, "messages": [
         {"id": m.id, "role": m.role, "content": m.content,
          "time": (m.created_at + timedelta(hours=8)).strftime("%H:%M") if m.created_at else ""}
-        for m in rows]}
+        for m in rows], "human_mode": bool(getattr(s, "human_mode", 0) == 1)}
 
 
 # ---------------- 客服监控：全部用户与 AI 的对话 ----------------
@@ -657,11 +690,14 @@ def list_conversations(q: str = "", limit: int = 100, db: Session = Depends(get_
         msg_count = db.scalar(select(func.count()).select_from(AiMessage).where(AiMessage.session_id == s.id)) or 0
         last = db.scalars(select(AiMessage).where(AiMessage.session_id == s.id)
                           .order_by(AiMessage.created_at.desc()).limit(1)).first()
+        human = bool(getattr(s, "human_mode", 0) == 1)
+        # 待人工：人工模式下最后一条是用户消息，说明客服还没回复
+        waiting = human and bool(last and last.role == "user")
         out.append({
             "session_id": s.id, "title": s.title,
             "user_id": u.id, "username": u.username,
             "display_name": u.display_name or u.username, "phone": u.bound_phone or "",
-            "message_count": msg_count,
+            "message_count": msg_count, "human_mode": human, "waiting": waiting,
             "last_time": (s.updated_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if s.updated_at else "",
             "preview": (last.content[:60] if last else ""),
         })
@@ -683,10 +719,102 @@ def conversation_detail(sid: int, db: Session = Depends(get_db), user: User = De
     return {
         "session_id": sid, "title": sess.title,
         "username": u.username, "display_name": u.display_name or u.username,
+        "human_mode": bool(getattr(sess, "human_mode", 0) == 1),
         "messages": [{"id": m.id, "role": m.role, "content": m.content,
                       "time": (m.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if m.created_at else ""}
                      for m in rows],
     }
+
+
+# ---------------- 转人工 / 客服接管 ----------------
+def _my_session(db: Session, user: User, session_id: int | None) -> AiSession | None:
+    """取用户自己的会话：指定 id 须校验归属，否则取最新，没有则新建。"""
+    if session_id:
+        s = db.get(AiSession, session_id)
+        if s and s.user_id == user.id:
+            return s
+        return None
+    return _get_or_create_session(db, user, None)
+
+
+@router.post("/human-mode")
+def human_mode(body: HumanModeIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """用户切换人工客服模式：开启后 AI 不再自动回复，由客服在后台接管。"""
+    s = _my_session(db, user, body.session_id)
+    if not s:
+        raise HTTPException(404, "会话不存在或不属于当前用户")
+    s.human_mode = 1 if body.enabled else 0
+    s.updated_at = datetime.utcnow()
+    db.commit()
+    if body.enabled and s.title == "新对话":
+        s.title = "人工客服"
+        db.commit()
+    return {"session_id": s.id, "human_mode": bool(s.human_mode)}
+
+
+@router.get("/human-mode")
+def get_human_mode(session_id: int | None = None, db: Session = Depends(get_db),
+                   user: User = Depends(current_user)):
+    """APP 轮询：查询当前会话是否处于人工客服模式。"""
+    s = _my_session(db, user, session_id)
+    return {"session_id": s.id if s else None, "human_mode": bool(s and getattr(s, "human_mode", 0) == 1)}
+
+
+@router.post("/message")
+def user_message(body: MessageIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """人工模式下用户发言：只落库，不触发 AI，等待客服回复。"""
+    if not body.content or not body.content.strip():
+        raise HTTPException(400, "消息不能为空")
+    s = _my_session(db, user, body.session_id)
+    if not s:
+        raise HTTPException(404, "会话不存在或不属于当前用户")
+    db.add(AiMessage(session_id=s.id, role="user", content=body.content.strip()[:4000]))
+    s.updated_at = datetime.utcnow()
+    db.commit()
+    return {"session_id": s.id, "ok": True}
+
+
+@router.get("/agent/pending")
+def agent_pending(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """客服工作台：待人工回复的会话（人工模式且最后一条是用户消息）。"""
+    if not _is_staff(user):
+        raise HTTPException(403, "仅后台账号可查看人工待办")
+    rows = db.execute(
+        select(AiSession, User).join(User, AiSession.user_id == User.id)
+        .where(AiSession.human_mode == 1).order_by(AiSession.updated_at.desc())
+    ).all()
+    out = []
+    for s, u in rows:
+        last = db.scalars(select(AiMessage).where(AiMessage.session_id == s.id)
+                          .order_by(AiMessage.created_at.desc()).limit(1)).first()
+        if last and last.role == "user":
+            out.append({
+                "session_id": s.id, "title": s.title,
+                "display_name": u.display_name or u.username, "username": u.username,
+                "phone": u.bound_phone or "", "preview": last.content[:80],
+                "last_time": (s.updated_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if s.updated_at else "",
+            })
+    return out
+
+
+@router.post("/conversations/{sid}/reply")
+def agent_reply(sid: int, body: AgentReplyIn, db: Session = Depends(get_db),
+                user: User = Depends(current_user)):
+    """客服手动回复：写入 role=agent 消息，用户端轮询可见。"""
+    if not _is_staff(user):
+        raise HTTPException(403, "仅后台账号可回复用户")
+    if not body.content or not body.content.strip():
+        raise HTTPException(400, "回复内容不能为空")
+    s = db.get(AiSession, sid)
+    if not s:
+        raise HTTPException(404, "会话不存在")
+    s.human_mode = 1  # 客服一旦回复，保持人工接管状态
+    s.updated_at = datetime.utcnow()
+    m = AiMessage(session_id=sid, role="agent", content=body.content.strip()[:8000])
+    db.add(m)
+    db.commit()
+    db.refresh(m)
+    return {"id": m.id, "session_id": sid, "ok": True}
 
 
 @router.post("/history")
@@ -849,6 +977,12 @@ def ask_stream(body: AskIn, db: Session = Depends(get_db), user: User = Depends(
 
     def gen():
         nonlocal intent
+        # 人工模式：不调用 AI，直接返回提示
+        if _is_human_session(db, body.session_id):
+            for ch in HUMAN_REPLY:
+                yield "data: " + json.dumps({"delta": ch}, ensure_ascii=False) + "\n\n"
+            yield "data: " + json.dumps({"done": True, "human": True}, ensure_ascii=False) + "\n\n"
+            return
         # 注入拦截
         if _is_injection(body.question):
             audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "blocked")
@@ -926,6 +1060,8 @@ def ask_stream(body: AskIn, db: Session = Depends(get_db), user: User = Depends(
 def chat(body: ChatIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """AI 自主决定是否调用工具查询真实数据，再据此生成最终答案。"""
     t0 = time.time()
+    if _is_human_session(db, body.session_id):
+        return {"answer": HUMAN_REPLY, "tools_used": [], "human": True}
     intent = _intent(body.question)
     if _is_injection(body.question):
         audit(db, user, intent, body.question, [], int((time.time() - t0) * 1000), 0, "blocked")
