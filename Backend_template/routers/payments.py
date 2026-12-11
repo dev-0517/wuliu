@@ -26,7 +26,8 @@ def _expected_amount(db: Session, order: Order) -> float:
     if not p:
         return 0.0
     discount = float(getattr(order, "coupon_discount", 0) or 0)
-    return round(max(0.01, float(p.price) - discount), 2)
+    qty = max(1, int(getattr(order, "quantity", 1) or 1))
+    return round(max(0.01, float(p.price) * qty - discount), 2)
 
 
 def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: str) -> None:
@@ -41,6 +42,10 @@ def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: 
     city_from, city_to = route_of(order)
     eta = _eta(city_from, city_to, 0.12)
     order.status = "transit"    # 审核通过 → 自动开始配送
+    # 生成驿站/快递柜取件码（派发时即生成，用户可在快递详情查看）
+    if not getattr(order, "pickup_code", ""):
+        import random
+        order.pickup_code = "".join(random.choices("0123456789", k=6))
     # 自动派单：优先空闲司机/车辆；演示数据全部在途时也可继续接单
     if not order.driver_id:
         driver = db.scalar(select(Driver).where(Driver.status == "available")

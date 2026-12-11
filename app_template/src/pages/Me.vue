@@ -216,6 +216,9 @@ function toastMsg(msg) {
       <div class="row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
       <div class="row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
       <div class="row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
+      <div class="row" @click="router.push('/cart')"><span>🛒</span><b>购物车</b><span class="arrow">›</span></div>
+      <div class="row" @click="router.push('/address-book')"><span>📒</span><b>收货地址簿</b><span class="arrow">多地址 / 默认地址 ›</span></div>
+      <div class="row" @click="router.push('/after-sale')"><span>↩️</span><b>售后 / 退款</b><span class="arrow">退货退款 / 换货 ›</span></div>
       <div class="row" @click="router.push('/location')"><span>📍</span><b>定位系统</b><span class="arrow">地址坐标 / 地图选点 / 定位 / 转换 ›</span></div>
     </div>
 

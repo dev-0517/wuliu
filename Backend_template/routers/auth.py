@@ -110,6 +110,36 @@ def phone_login(payload: PhoneLoginIn, db: Session = Depends(get_db)):
     return _token_out(user)
 
 
+@router.post("/social-login", response_model=TokenOut)
+def social_login(payload: dict, db: Session = Depends(get_db)):
+    """微信/QQ 一键登录（演示模式）：按 openid 查找或自动创建账号并绑定。"""
+    provider = str(payload.get("provider", "")).strip()
+    openid = str(payload.get("openid", "")).strip()
+    nickname = str(payload.get("nickname", "")).strip()[:30]
+    if provider not in ("wechat", "qq"):
+        raise HTTPException(400, "仅支持 wechat / qq 授权登录")
+    if not openid:
+        # 演示环境未接开放平台：用昵称生成稳定的演示 openid
+        if not nickname:
+            raise HTTPException(400, "演示登录请提供昵称")
+        openid = f"demo_{provider}_{nickname}"
+    username = f"{provider}_{openid}"[:50]
+    user = db.scalar(select(User).where(User.username == username))
+    if not user:
+        user = User(username=username, password_hash=hash_password(secrets.token_hex(16)),
+                    role="operator", display_name=nickname or provider)
+        if provider == "wechat":
+            user.bound_wechat = nickname or openid
+        else:
+            user.bound_qq = nickname or openid
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    if getattr(user, "active", 1) == 0:
+        raise HTTPException(403, "该账号已被停用")
+    return _token_out(user)
+
+
 @router.post("/qr/create", response_model=QrCreateOut)
 def qr_create(request: Request, db: Session = Depends(get_db)):
     """生成扫码登录二维码：内容为手机端确认页链接，真二维码由后端绘制。"""

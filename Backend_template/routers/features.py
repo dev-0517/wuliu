@@ -18,6 +18,7 @@ router = APIRouter(tags=["增强功能"])
 STATUS_LABEL = {
     "pending": "待揽收", "picked": "已揽收", "transit": "运输中",
     "delivered": "已签收", "cancelled": "已取消", "exception": "异常",
+    "returning": "退货中", "refunded": "已退款",
 }
 
 

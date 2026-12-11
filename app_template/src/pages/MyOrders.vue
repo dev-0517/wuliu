@@ -7,7 +7,7 @@ const router = useRouter()
 const orders = ref([])
 const loading = ref(true)
 const error = ref('')
-const STATUS_ICON = { pending: '📥', picked: '📮', transit: '🚚', delivered: '✅', exception: '⚠️', cancelled: '🚫' }
+const STATUS_ICON = { pending: '📥', picked: '📮', transit: '🚚', delivered: '✅', exception: '⚠️', cancelled: '🚫', returning: '↩️', refunded: '💰' }
 
 onMounted(async () => {
   try { orders.value = await api.get('/mobile/my-orders') }

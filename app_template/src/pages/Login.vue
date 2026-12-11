@@ -43,6 +43,20 @@ function saveAndGo(data) {
   router.replace(typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/')
 }
 
+// 微信/QQ 一键登录（演示模式：以昵称创建/匹配账号）
+const socialBusy = ref('')
+async function socialLogin(provider) {
+  hint.value = ''
+  const name = provider === 'wechat' ? '微信用户' : 'QQ用户'
+  const nickname = window.prompt(`请输入${provider === 'wechat' ? '微信' : 'QQ'}昵称（演示授权登录）`, name)
+  if (!nickname) return
+  socialBusy.value = provider
+  try {
+    const data = await api.post('/auth/social-login', { provider, nickname: nickname.trim() })
+    saveAndGo(data)
+  } catch (e) { hint.value = e.message } finally { socialBusy.value = '' }
+}
+
 </script>
 
 <template>
@@ -79,6 +93,11 @@ function saveAndGo(data) {
           <p v-if="hint" class="hint">{{ hint }}</p>
           <button class="primary" @click="login">登录 / 自动注册</button>
           <p class="signup">没有账号？直接输入手机号即可注册</p>
+          <div class="divider"><span>其他方式登录</span></div>
+          <div class="social-row">
+            <button class="social wechat" :disabled="socialBusy === 'wechat'" @click="socialLogin('wechat')">💚 微信一键登录</button>
+            <button class="social qq" :disabled="socialBusy === 'qq'" @click="socialLogin('qq')">💙 QQ一键登录</button>
+          </div>
           <p class="scan-hint">在电脑端管理后台选择「扫码登录」后，用本 APP 扫码即可快速登录</p>
         </div>
       </section>
@@ -155,6 +174,13 @@ function saveAndGo(data) {
 .primary:disabled { opacity: .55; }
 .signup { text-align: center; font-size: 12px; color: #64748b; margin-top: 14px; }
 .scan-hint { margin-top: 22px; padding: 11px 12px; background: #f1f5ff; border-radius: 9px; text-align: center; font-size: 12px; color: #64748b; line-height: 1.6; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 14px; color: #94a3b8; font-size: 12px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
+.social-row { display: flex; gap: 10px; }
+.social { flex: 1; height: 42px; border-radius: 9px; font-size: 13px; color: #fff; }
+.social.wechat { background: #07c160; }
+.social.qq { background: #12b7f5; }
+.social:disabled { opacity: .55; }
 
 /* ---------- 手机端：上半屏图片 + 下方上滑式表单卡片 ---------- */
 @media (max-width: 760px) {

@@ -16,6 +16,9 @@ import OrderMap from './pages/OrderMap.vue'
 import ScanConfirm from './pages/ScanConfirm.vue'
 import Notifications from './pages/Notifications.vue'
 import Points from './pages/Points.vue'
+import Cart from './pages/Cart.vue'
+import AddressBook from './pages/AddressBook.vue'
+import AfterSale from './pages/AfterSale.vue'
 import './style.css'
 
 const router = createRouter({
@@ -37,6 +40,9 @@ const router = createRouter({
     { path: '/me', component: Me },
     { path: '/notifications', component: Notifications },
     { path: '/points', component: Points },
+    { path: '/cart', component: Cart },
+    { path: '/address-book', component: AddressBook },
+    { path: '/after-sale', component: AfterSale },
   ],
 })
 

@@ -79,7 +79,7 @@ async function cancelOrder() {
       <!-- 物流进度条 -->
       <div class="card">
         <div class="big-status">
-          {{ { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常', cancelled: '已取消' }[order.status] }}
+          {{ { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常', cancelled: '已取消', returning: '退货中', refunded: '已退款' }[order.status] }}
         </div>
         <div class="steps">
           <div v-for="(s, i) in STEPS" :key="s.key" class="step" :class="{ done: i <= stepIdx, cur: i === stepIdx }">
@@ -96,7 +96,14 @@ async function cancelOrder() {
             联系电话：<a :href="`tel:${order.contact_phone}`" class="tel">{{ order.contact_phone }} 📞 点击拨打</a>
           </div>
         </div>
+        <div v-if="order.pickup_code && ['picked', 'transit', 'delivered'].includes(order.status)" class="pickup">
+          🔑 取件码：<b>{{ order.pickup_code }}</b> <span class="muted">（凭码在驿站/快递柜取件）</span>
+        </div>
+        <div v-if="order.settlement_status" class="muted settle">
+          资金结算：{{ { unsettled: '平台担保中（签收后结算）', settled: '已结算给商家', refunded: '已退款' }[order.settlement_status] || order.settlement_status }}
+        </div>
         <button v-if="['picked', 'transit'].includes(order.status)" class="map-btn" @click="router.push(`/order/${order.id}/map`)">🗺️ 查看实时路况</button>
+        <button v-if="['picked', 'transit', 'delivered'].includes(order.status)" class="as-btn" @click="router.push(`/after-sale`)">申请售后 / 退款</button>
         <button v-if="order.status === 'pending'" class="cancel-btn" @click="cancelOrder">取消订单</button>
         <button v-if="order.status === 'pending' || order.status === 'cancelled'" class="delete-btn" @click="deleteOrder">删除订单</button>
         <div v-if="cancelMsg" class="muted" style="margin-top:8px">{{ cancelMsg }}</div>
@@ -157,6 +164,10 @@ async function cancelOrder() {
   width: 10px; height: 10px; border-radius: 50%; background: #2563eb;
 }
 .tl-note { font-size: 13px; margin-bottom: 2px; }
+.pickup { margin-top: 10px; padding: 9px 12px; background: #fffbeb; border-radius: 8px; font-size: 14px; color: #b45309; }
+.pickup b { font-size: 18px; letter-spacing: 2px; }
+.settle { margin-top: 6px; font-size: 12px; }
+.as-btn { display: block; width: 100%; margin-top: 8px; height: 40px; border-radius: 20px; background: #fff1f2; color: #e11d48; font-size: 14px; }
 .map-btn {
   width: 100%; height: 42px; margin-top: 12px; border-radius: 21px;
   background: #2563eb; color: #fff; font-size: 14px; font-weight: 600;

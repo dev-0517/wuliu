@@ -53,6 +53,8 @@ STATUS_LABEL = {
     "delivered": "已签收",
     "exception": "异常",
     "cancelled": "已取消",
+    "returning": "退货中",
+    "refunded": "已退款",
 }
 
 # 商城单待支付超时（秒），超时自动取消
@@ -135,6 +137,18 @@ def _create_order(db: Session, **kw) -> Order:
     return order
 
 
+def _restore_stock(db: Session, order: Order) -> None:
+    """取消/删除订单时把扣减的库存退回（幂等：靠 order.status 防止重复退）。"""
+    m = re.search(r"#(\d+)", order.remark or "")
+    if not m:
+        return
+    p = db.get(Product, int(m.group(1)))
+    if p:
+        qty = max(1, int(getattr(order, "quantity", 1) or 1))
+        p.stock = int(getattr(p, "stock", 0) or 0) + qty
+        p.sales = max(0, int(getattr(p, "sales", 0) or 0) - qty)
+
+
 # ---------- 商城 ----------
 def _banners(p: Product) -> list[str]:
     """轮播图 URL 列表：兼容 JSON 数组与旧的换行分隔写法。"""
@@ -152,17 +166,33 @@ def _banners(p: Product) -> list[str]:
 def _product_out(p: Product) -> dict:
     return {"id": p.id, "name": p.name, "emoji": p.emoji, "desc": p.desc,
             "price": float(p.price), "color": p.color, "stock": p.stock,
+            "sales": int(getattr(p, "sales", 0) or 0),
             "image": p.image, "detail": p.detail, "banners": _banners(p),
             "active": int(getattr(p, "active", 1) or 0),
             "ship_from": SHIP_FROM_NAME, "ship_from_address": SHIP_FROM_ADDRESS}
 
 
 @router.get("/products")
-def products(db: Session = Depends(get_db)):
-    """APP 只读：仅返回后台上架的商品。"""
+def products(keyword: str = "", min_price: float | None = None, max_price: float | None = None,
+             sort: str = "default", db: Session = Depends(get_db)):
+    """APP 只读：上架商品 + 关键词搜索 + 价格区间筛选 + 排序。"""
     ensure_products(db)
-    rows = db.scalars(select(Product).where(getattr(Product, "active", 1) == 1).order_by(Product.id)).all()
-    return [_product_out(p) for p in rows]
+    stmt = select(Product).where(getattr(Product, "active", 1) == 1)
+    if keyword and keyword.strip():
+        like = f"%{keyword.strip()}%"
+        stmt = stmt.where(or_(Product.name.like(like), Product.desc.like(like)))
+    if min_price is not None:
+        stmt = stmt.where(Product.price >= min_price)
+    if max_price is not None:
+        stmt = stmt.where(Product.price <= max_price)
+    order_map = {
+        "price_asc": Product.price.asc(),
+        "price_desc": Product.price.desc(),
+        "sales": getattr(Product, "sales", Product.id).desc(),
+        "newest": Product.id.desc(),
+    }
+    stmt = stmt.order_by(order_map.get(sort, Product.id.asc()))
+    return [_product_out(p) for p in db.scalars(stmt).all()]
 
 
 # ---------- 后台商品管理（后台操作员/管理员均可写，APP 无写入口） ----------
@@ -261,6 +291,17 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
     p = db.get(Product, pid)
     if not p:
         raise HTTPException(404, "商品不存在")
+    # 数量与规格
+    try:
+        qty = int(payload.get("quantity") or 1)
+    except (TypeError, ValueError):
+        qty = 1
+    qty = max(1, min(qty, 99))
+    spec = str(payload.get("spec", "") or "").strip()[:60]
+    # 库存校验：缺货拒绝下单
+    stock = int(getattr(p, "stock", 999) or 0)
+    if stock < qty:
+        raise HTTPException(409, f"库存不足，当前仅剩 {stock} 件")
     first = db.scalar(select(Branch).order_by(Branch.id))
     # 前端用高德 Geocoder 解析收货地址得到真实坐标（GCJ-02），解析失败时留空由地图回退
     def coord(key):
@@ -284,19 +325,23 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
         origin_branch_id=first.id if first else None,
         origin_lng=coord("origin_lng"), origin_lat=coord("origin_lat"),
         dest_lng=coord("dest_lng"), dest_lat=coord("dest_lat"),
-        goods=f"{p.name} ×1",
+        goods=f"{p.name} ×{qty}" + (f"（{spec}）" if spec else ""),
+        quantity=qty,
+        spec=spec,
         weight_kg=round(random.uniform(0.5, 3.0), 2),
         remark=f"商城下单 #{p.id}",
     )
+    p.stock = stock - qty   # 下单扣减库存
+    p.sales = int(getattr(p, "sales", 0) or 0) + qty  # 累加销量
     if coupon:
         order.coupon_id = coupon.id            # 占用券
         order.coupon_discount = discount
         coupon.order_id = order.id
         db.commit()                            # _create_order 内已 commit，这里需再次提交券占用
         db.refresh(order)
-    payable = round(max(0.01, float(p.price) - discount), 2)
+    payable = round(max(0.01, float(p.price) * qty - discount), 2)
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
-            "amount": payable, "discount": discount,
+            "amount": payable, "discount": discount, "quantity": qty,
             "message": "下单成功，请完成支付，审核通过后即派发货物"}
 
 
@@ -332,6 +377,7 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
                              note="超时未支付，订单自动取消"))
                 from routers.features import release_coupon
                 release_coupon(db, o.id)   # 超时释放未核销的券
+                _restore_stock(db, o)      # 超时退回库存
                 expired.append(o)
             else:
                 expire_in = remain
@@ -343,8 +389,11 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
             "payable": payable, "paid": o.id in paid_ids,
             "product_id": prod.id if prod else None,
             "driver_id": o.driver_id,
-            "amount": round(max(0.01, float(prod.price) - float(getattr(o, "coupon_discount", 0) or 0)), 2) if prod else 0.0,
+            "amount": round(max(0.01, float(prod.price) * max(1, int(getattr(o, "quantity", 1) or 1)) - float(getattr(o, "coupon_discount", 0) or 0)), 2) if prod else 0.0,
+            "quantity": max(1, int(getattr(o, "quantity", 1) or 1)),
+            "spec": getattr(o, "spec", "") or "",
             "coupon_discount": float(getattr(o, "coupon_discount", 0) or 0),
+            "settlement_status": getattr(o, "settlement_status", "unsettled") or "unsettled",
             "expire_in": expire_in,
             "contact_phone": CONTACT_PHONE,
             "created_at": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
@@ -435,6 +484,8 @@ def delete_my_order(oid: int, user: User = Depends(current_user), db: Session = 
         Payment.order_id == oid, Payment.status.in_(["paid", "approved"])))
     if active_pay:
         raise HTTPException(409, "订单已付款，请联系管理员处理")
+    if order.status == "pending":
+        _restore_stock(db, order)  # 待支付删除退回库存
     db.delete(order)
     db.commit()
     return {"ok": True, "message": "订单已删除"}
@@ -505,7 +556,8 @@ def _mall_amount(db: Session, order: Order) -> float:
     if not p:
         return 0.0
     discount = float(getattr(order, "coupon_discount", 0) or 0)
-    return round(max(0.01, float(p.price) - discount), 2)
+    qty = max(1, int(getattr(order, "quantity", 1) or 1))
+    return round(max(0.01, float(p.price) * qty - discount), 2)
 
 
 def _ensure_not_paid(db: Session, oid: int):
@@ -718,6 +770,7 @@ def cancel_order(oid: int, user: User = Depends(current_user), db: Session = Dep
         pay_rec.reviewed_at = bj_now()
     from routers.features import release_coupon
     release_coupon(db, order.id)   # 取消订单释放未核销的券
+    _restore_stock(db, order)      # 取消退回库存
     db.commit()
     return {"ok": True, "message": "订单已取消"}
 

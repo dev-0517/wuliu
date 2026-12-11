@@ -2,7 +2,7 @@
 """商品/司机评价与商品下单统计。"""
 import re
 from datetime import timedelta
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,13 @@ def _mask_name(name: str) -> str:
 def _review_out(r: Review, db: Session) -> dict:
     u = db.get(User, r.user_id)
     o = db.get(Order, r.order_id)
+    import json as _json
+    images = []
+    if getattr(r, "images", ""):
+        try:
+            images = _json.loads(r.images)
+        except Exception:
+            images = []
     return {
         "id": r.id,
         "order_id": r.order_id,
@@ -34,8 +41,27 @@ def _review_out(r: Review, db: Session) -> dict:
         "rating": r.rating,
         "positive": r.rating >= 4,
         "content": r.content,
+        "images": images,
         "created_at": (r.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M") if r.created_at else "",
     }
+
+
+@router.post("/reviews/upload")
+async def review_upload(file: UploadFile = File(...), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """带图评价上传：存到 static/uploads/review，返回可访问 URL。"""
+    from pathlib import Path
+    import uuid
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp"):
+        raise HTTPException(400, f"图片类型不支持：{ext or '无'}")
+    data = await file.read(6 * 1024 * 1024 + 1)
+    if len(data) > 6 * 1024 * 1024:
+        raise HTTPException(400, "图片不能超过6MB")
+    d = Path(__file__).resolve().parent.parent / "static" / "uploads" / "review"
+    d.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}{ext}"
+    (d / name).write_bytes(data)
+    return {"ok": True, "url": f"/static/uploads/review/{name}"}
 
 
 @router.get("/mobile/products/{pid}/stats")
@@ -116,8 +142,14 @@ def create_review(payload: dict, user: User = Depends(current_user), db: Session
         Review.order_id == order.id, Review.target_type == target_type, Review.target_id == target_id))
     if dup:
         raise HTTPException(409, "该订单已经评价过")
+    import json as _json
+    images = payload.get("images") or []
+    if isinstance(images, str):
+        images = [images]
+    images = [_json.dumps(x, ensure_ascii=False).strip('"') for x in images if x][:9]
     rec = Review(order_id=order.id, user_id=user.id, target_type=target_type,
-                 target_id=target_id, rating=rating, content=content)
+                 target_id=target_id, rating=rating, content=content,
+                 images=_json.dumps(images, ensure_ascii=False))
     db.add(rec)
     # 评价送积分（失败不影响评价）
     try:

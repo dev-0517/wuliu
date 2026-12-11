@@ -168,6 +168,10 @@ class TrackOut(ORMModel):
 class OrderDetail(OrderOut):
     tracks: list[TrackOut] = []
     contact_phone: str = ""
+    quantity: int = 1
+    spec: str = ""
+    pickup_code: str = ""
+    settlement_status: str = "unsettled"
 
 
 class StatusIn(BaseModel):

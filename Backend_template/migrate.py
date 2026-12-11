@@ -22,6 +22,7 @@ NEW_COLUMNS = {
         "detail": "TEXT",
         "banners": "TEXT",
         "active": "INT DEFAULT 1",
+        "sales": "INT DEFAULT 0",
     },
     "orders": {
         "origin_lng": "DECIMAL(10,6)",
@@ -30,6 +31,13 @@ NEW_COLUMNS = {
         "dest_lat": "DECIMAL(10,6)",
         "coupon_id": "INT",
         "coupon_discount": "DECIMAL(10,2) DEFAULT 0",
+        "quantity": "INT DEFAULT 1",
+        "spec": "VARCHAR(60)",
+        "settlement_status": "VARCHAR(20) DEFAULT 'unsettled'",
+        "pickup_code": "VARCHAR(20)",
+    },
+    "reviews": {
+        "images": "TEXT",
     },
     "payments": {
         "verified": "INT DEFAULT 0",

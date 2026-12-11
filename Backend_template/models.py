@@ -79,9 +79,13 @@ class Order(Base):
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("drivers.id"), nullable=True)
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
     goods: Mapped[str] = mapped_column(String(120), default="")
+    quantity: Mapped[int] = mapped_column(Integer, default=1)  # 购买数量
+    spec: Mapped[str] = mapped_column(String(60), default="")   # 规格（如颜色/尺码）
     weight_kg: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     coupon_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 下单使用的优惠券
     coupon_discount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)  # 券抵扣金额（下单时锁定）
+    settlement_status: Mapped[str] = mapped_column(String(20), default="unsettled")  # 担保结算：unsettled/settled/refunded
+    pickup_code: Mapped[str] = mapped_column(String(20), default="")  # 驿站/快递柜取件码
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -119,6 +123,7 @@ class Product(Base):
     detail: Mapped[str] = mapped_column(Text, default="")              # 商品详细介绍
     banners: Mapped[str] = mapped_column(Text, default="")             # 轮播图 URL，JSON 数组字符串
     active: Mapped[int] = mapped_column(Integer, default=1)            # 1=上架，0=下架
+    sales: Mapped[int] = mapped_column(Integer, default=0)             # 销量（下单累加，供销量排序）
 
 
 class Payment(Base):
@@ -152,6 +157,7 @@ class Review(Base):
     target_id: Mapped[int] = mapped_column(index=True)
     rating: Mapped[int] = mapped_column(Integer, default=5)            # 1~5，>=4 为好评
     content: Mapped[str] = mapped_column(Text, default="")
+    images: Mapped[str] = mapped_column(Text, default="")              # 带图评价：图片URL的JSON数组
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -367,3 +373,62 @@ class AgentSetting(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     online: Mapped[int] = mapped_column(Integer, default=1)
     notice: Mapped[str] = mapped_column(String(200), default="客服在线，请随时提问")
+
+
+class Cart(Base):
+    """购物车：用户多商品暂存，支持数量与规格，结算时批量下单。"""
+    __tablename__ = "cart"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    product_id: Mapped[int] = mapped_column(Integer, index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    spec: Mapped[str] = mapped_column(String(60), default="")
+    selected: Mapped[int] = mapped_column(Integer, default=1)  # 1=勾选结算
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Address(Base):
+    """收货地址簿：多地址 + 默认地址，下单可直接选取。"""
+    __tablename__ = "addresses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    label: Mapped[str] = mapped_column(String(20), default="家")  # 家/公司/学校
+    receiver_name: Mapped[str] = mapped_column(String(50), default="")
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    address: Mapped[str] = mapped_column(String(200), default="")
+    lng: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    is_default: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AfterSale(Base):
+    """售后工单：退款/退货退款/换货，逆向物流与资金退回的记录载体。"""
+    __tablename__ = "after_sales"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="refund")  # refund/return/exchange
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)  # 申请退款金额
+    images: Mapped[str] = mapped_column(Text, default="")            # 凭证图JSON数组
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/approved/rejected/completed
+    handle_note: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    handled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Settlement(Base):
+    """担保交易结算：签收后资金才从平台划给商家，退款则标记退回。"""
+    __tablename__ = "settlements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # 商家/收款方（演示为下单用户）
+    amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    status: Mapped[str] = mapped_column(String(20), default="holding", index=True)  # holding/settled/refunded
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

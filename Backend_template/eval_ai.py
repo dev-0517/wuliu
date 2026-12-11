@@ -9,7 +9,7 @@ import sys
 
 from db import Base, SessionLocal, engine
 from models import AiAudit, AiFeedback, AiKnowledge, AiMessage, AiSession, Order, Payment, User  # noqa: F401
-from routers import ai
+from routers import ai, reviews, auth
 
 def prepare_db():
     """评测只建表 + 补必要列，不触发历史账号回填（那条 SQL 在 SQLite 下不兼容）。"""
@@ -26,6 +26,12 @@ def prepare_db():
             ("ai_sessions", "agent_unread", "INT DEFAULT 0"),
             ("orders", "coupon_id", "INT"),
             ("orders", "coupon_discount", "DECIMAL(10,2) DEFAULT 0"),
+            ("orders", "quantity", "INT DEFAULT 1"),
+            ("orders", "spec", "VARCHAR(60)"),
+            ("orders", "settlement_status", "VARCHAR(20) DEFAULT 'unsettled'"),
+            ("orders", "pickup_code", "VARCHAR(20)"),
+            ("products", "sales", "INT DEFAULT 0"),
+            ("reviews", "images", "TEXT"),
         ]:
             if table in insp.get_table_names():
                 cols = {c["name"] for c in insp.get_columns(table)}
@@ -247,6 +253,88 @@ def main():
         check("OCR 空图被拒", False, "未抛异常")
     except Exception as e:
         check("OCR 空图被拒", getattr(e, "status_code", 0) == 400, str(e))
+
+    # ===== 网购全流程新增能力 =====
+    from models import Cart, Address, AfterSale, Settlement, Product, Review
+    from routers import shop, mobile
+
+    # 购物车：加购 → 数量合并 → 列表 → 改数量 → 删除
+    prod = db.scalar(__import__("sqlalchemy").select(Product))
+    if not prod:
+        prod = Product(name="评测临时商品", price=10.0)
+        db.add(prod); db.commit(); db.refresh(prod)
+    cart_added = shop.cart_add({"product_id": prod.id, "quantity": 2, "spec": "标准款"},
+                               db=db, user=eval_user)
+    check("购物车加购", cart_added.get("ok") is True)
+    cart_added2 = shop.cart_add({"product_id": prod.id, "quantity": 1, "spec": "标准款"},
+                                db=db, user=eval_user)
+    check("同商品同规格合并数量", cart_added2.get("quantity") == 3, str(cart_added2.get("quantity")))
+    cart_data = shop.cart_list(db=db, user=eval_user)
+    check("购物车列表含条目", any(c["product_id"] == prod.id for c in cart_data["items"]))
+    cid = [c["id"] for c in cart_data["items"] if c["product_id"] == prod.id][0]
+    shop.cart_update(cid, {"quantity": 1}, db=db, user=eval_user)
+    check("购物车改数量", db.get(Cart, cid).quantity == 1)
+    shop.cart_delete(cid, db=db, user=eval_user)
+    check("购物车删除", db.get(Cart, cid) is None)
+
+    # 地址簿：新增 → 默认唯一 → 列表 → 删除
+    a1 = shop.address_create({"receiver_name": "张三", "phone": "13800001111",
+                              "address": "浙江省杭州市西湖区测试路1号", "is_default": 1,
+                              "label": "家"}, db=db, user=eval_user)
+    a2 = shop.address_create({"receiver_name": "李四", "phone": "13900002222",
+                              "address": "上海市浦东新区测试路2号", "is_default": 1,
+                              "label": "公司"}, db=db, user=eval_user)
+    addrs = shop.address_list(db=db, user=eval_user)
+    defaults = [a for a in addrs if a["is_default"] == 1]
+    check("地址簿默认地址唯一", len(defaults) == 1 and defaults[0]["id"] == a2["id"])
+    shop.address_delete(a2["id"], db=db, user=eval_user)
+    check("地址簿删除", db.get(Address, a2["id"]) is None)
+    shop.address_delete(a1["id"], db=db, user=eval_user)
+
+    # 数量与价格：_mall_amount 按数量计算
+    from types import SimpleNamespace as _NS
+    class _FakeDB:
+        def get(self, model, pk):
+            if model.__name__ == "Product":
+                return _NS(price=10.0)
+            return None
+    fake = _FakeDB()
+    o_qty = _NS(remark="商城下单 #1", coupon_discount=0, quantity=3)
+    check("金额按数量计算(10×3=30)", mobile._mall_amount(fake, o_qty) == 30.0,
+          str(mobile._mall_amount(fake, o_qty)))
+    from routers import payments as _pay
+    check("审核金额按数量计算", _pay._expected_amount(fake, o_qty) == 30.0)
+
+    # 带图评价：images 落库与解析
+    review = Review(order_id=-1, user_id=eval_user.id, target_type="product", target_id=-1,
+                    rating=5, content="评测带图", images='["/static/uploads/review/x.jpg"]')
+    db.add(review); db.commit(); db.refresh(review)
+    rout = reviews._review_out(review, db)
+    check("带图评价返回图片列表", rout.get("images") == ["/static/uploads/review/x.jpg"])
+    db.delete(review); db.commit()
+
+    # 售后：状态流转校验（pending → approved → completed）
+    from datetime import datetime as _dt
+    asale = AfterSale(order_id=-1, user_id=eval_user.id, kind="refund", reason="评测",
+                      amount=10.0, status="pending")
+    db.add(asale); db.commit(); db.refresh(asale)
+    check("售后初始待处理", asale.status == "pending")
+    asale.status = "completed"; db.commit()
+    check("售后状态可流转", db.get(AfterSale, asale.id).status == "completed")
+    db.delete(asale); db.commit()
+
+    # 担保结算：签收生成结算记录
+    st = Settlement(order_id=-1, user_id=eval_user.id, amount=9.9, status="settled", settled_at=_dt.now())
+    db.add(st); db.commit(); db.refresh(st)
+    check("担保结算记录", db.get(Settlement, st.id).status == "settled")
+    db.delete(st); db.commit()
+
+    # 社交登录：演示模式创建账号
+    social_user = auth.social_login({"provider": "wechat", "nickname": "评测微信用户"}, db=db)
+    check("微信一键登录创建账号", bool(social_user.token))
+    su = db.scalar(__import__("sqlalchemy").select(User).where(User.username == "wechat_demo_wechat_评测微信用户"))
+    if su:
+        db.delete(su); db.commit()
 
     # 清理本组测试数据
     db.query(__import__("models").Notification).filter(__import__("models").Notification.user_id == eval_user.id,

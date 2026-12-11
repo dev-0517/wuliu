@@ -14,6 +14,22 @@ const toast = ref('')
 const buying = ref(0)
 const myOrders = ref([])
 
+// 搜索 / 筛选 / 排序
+const keyword = ref('')
+const priceMin = ref('')
+const priceMax = ref('')
+const sort = ref('default')
+const SORTS = [
+  { key: 'default', label: '默认' },
+  { key: 'sales', label: '销量' },
+  { key: 'price_asc', label: '价格↑' },
+  { key: 'price_desc', label: '价格↓' },
+]
+const cartCount = ref(0)
+async function loadCartCount() {
+  try { cartCount.value = (await api.get('/shop/cart')).count || 0 } catch { cartCount.value = 0 }
+}
+
 // 待支付订单（取消过支付 / 未付款的商城单）
 const unpaidOrders = computed(() => myOrders.value.filter(o => o.payable && !o.paid && o.status === 'pending'))
 
@@ -57,6 +73,8 @@ const myPays = ref([])
 // 收货信息填写弹窗（姓名/电话/地址自动记忆到本机）
 const addrModal = ref(false)
 const addrProduct = ref(null)
+const buyQty = ref(1)
+const buySpec = ref('')
 const ADDR_KEY = 'wuliu_receiver'
 const receiver = ref({ name: '', phone: '', address: '' })
 const geoStatus = ref('')   // 地址解析提示
@@ -97,6 +115,19 @@ const bannerIdx = ref(0)
 const reviewRating = ref(5)
 const reviewContent = ref('')
 const reviewOrderId = ref(null)
+const reviewImages = ref([])
+async function pickReviewImages(ev) {
+  const files = Array.from(ev.target.files || []).slice(0, 6)
+  for (const f of files) {
+    if (reviewImages.value.length >= 9) break
+    const fd = new FormData(); fd.append('file', f)
+    try {
+      const r = await api.post('/reviews/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
+      reviewImages.value.push(r.url)
+    } catch (e) { toastMsg(e.message) }
+  }
+  ev.target.value = ''
+}
 async function openDetail(p) {
   detail.value = p
   bannerIdx.value = 0
@@ -124,9 +155,10 @@ async function submitReview() {
     await api.post('/reviews', {
       order_id: reviewOrderId.value, target_type: 'product',
       target_id: detail.value.id, rating: reviewRating.value,
-      content: reviewContent.value.trim(),
+      content: reviewContent.value.trim(), images: reviewImages.value.slice(),
     })
     reviewContent.value = ''
+    reviewImages.value = []
     reviewOrderId.value = null
     detailStats.value = await api.get(`/mobile/products/${detail.value.id}/stats`)
     toastMsg('评价已发布')
@@ -139,10 +171,21 @@ function buyFromDetail() {
 }
 
 async function load() {
-  products.value = await api.get('/mobile/products')
+  const params = {}
+  if (keyword.value.trim()) params.keyword = keyword.value.trim()
+  if (priceMin.value !== '') params.min_price = Number(priceMin.value)
+  if (priceMax.value !== '') params.max_price = Number(priceMax.value)
+  if (sort.value !== 'default') params.sort = sort.value
+  products.value = await api.get('/mobile/products', { params })
   refreshPays()
+  loadCartCount()
   handleAliReturn()
 }
+let searchTimer = null
+watch([keyword, priceMin, priceMax, sort], () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(load, 300)
+})
 
 // 支付宝沙箱支付回跳处理：清掉回跳参数并轮询支付结果
 function handleAliReturn() {
@@ -169,14 +212,39 @@ async function checkAliResult(oid) {
   toastMsg('暂未查到支付结果，若已付款请稍后在支付记录中查看')
   refreshPays()
 }
-onMounted(load)
+onMounted(() => {
+  // 从地址簿返回：套用选中的地址
+  const picked = sessionStorage.getItem('pick_address')
+  if (picked) {
+    try {
+      const a = JSON.parse(picked)
+      receiver.value = { name: a.receiver_name, phone: a.phone, address: a.address }
+      if (a.lng != null && a.lat != null) geoPos = { lng: a.lng, lat: a.lat }
+    } catch { /* ignore */ }
+    sessionStorage.removeItem('pick_address')
+  }
+  load()
+})
 
 function buy(p) {
   addrProduct.value = p
+  buyQty.value = 1
+  buySpec.value = ''
   selectedCoupon.value = ''
   loadCoupons()
   addrModal.value = true
 }
+
+async function addToCart(p) {
+  try {
+    await api.post('/shop/cart', { product_id: p.id, quantity: buyQty.value || 1, spec: buySpec.value })
+    toastMsg('已加入购物车')
+    loadCartCount()
+  } catch (e) { toastMsg(e.message) }
+}
+
+// 可用规格：从商品 detail 无法结构化，演示提供通用规格选项，用户也可自定义
+const SPEC_PRESETS = ['标准款', '升级款', '礼盒装']
 
 async function submitBuy() {
   const info = {
@@ -215,6 +283,8 @@ async function submitBuy() {
       dest_lng: dest?.lng, dest_lat: dest?.lat,
       origin_lng: origin?.lng, origin_lat: origin?.lat,
       coupon_id: selectedCoupon.value || null,
+      quantity: buyQty.value,
+      spec: buySpec.value,
     })
     payProduct.value = p
     payOrder.value = data
@@ -294,9 +364,25 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 <template>
   <div class="page">
     <div class="hero">
-      <h1>智运商城</h1>
+      <h1>智运商城
+        <router-link to="/cart" class="cart-link">🛒<i v-if="cartCount" class="cart-badge">{{ cartCount > 99 ? '99+' : cartCount }}</i></router-link>
+      </h1>
       <p>真实扫码付款 · 后台审核通过后立即派发货物</p>
       <SwitchBar :items="groupItems" active="/mall" />
+    </div>
+
+    <!-- 搜索 + 筛选 + 排序 -->
+    <div class="search-bar">
+      <input v-model="keyword" class="search-input" placeholder="🔍 搜索商品名称 / 描述" />
+      <button v-if="keyword" class="clear" @click="keyword = ''">✕</button>
+    </div>
+    <div class="filters">
+      <input v-model="priceMin" class="price-input" type="number" min="0" placeholder="最低价" />
+      <span class="tilde">~</span>
+      <input v-model="priceMax" class="price-input" type="number" min="0" placeholder="最高价" />
+      <div class="sorts">
+        <button v-for="s in SORTS" :key="s.key" :class="{ on: sort === s.key }" @click="sort = s.key">{{ s.label }}</button>
+      </div>
     </div>
 
     <div class="grid">
@@ -311,8 +397,10 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
             {{ buying === p.id ? '下单中…' : '购买' }}
           </button>
         </div>
+        <div v-if="p.sales" class="sales">已售 {{ p.sales }}</div>
       </div>
     </div>
+    <div v-if="!products.length" class="empty">没有符合条件的商品，试试调整搜索或筛选</div>
 
     <!-- 待支付订单（取消过支付可从这里重新进入） -->
     <div v-if="unpaidOrders.length" class="pays">
@@ -378,6 +466,9 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
           <div v-for="r in detailStats.reviews" :key="r.id" class="d-review">
             <div><b>{{ r.reviewer }}</b> <span class="stars">{{ '★'.repeat(r.rating) }}{{ '☆'.repeat(5 - r.rating) }}</span> <span class="good" v-if="r.positive">好评</span></div>
             <div class="muted">{{ r.content }} · {{ r.created_at }}</div>
+            <div v-if="r.images?.length" class="review-imgs">
+              <img v-for="(u, i) in r.images" :key="i" :src="u" alt="评价图" />
+            </div>
           </div>
         </div>
         <div v-else class="muted d-none">暂无评价，下单后可发表评论</div>
@@ -391,6 +482,10 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
             <option v-for="n in 5" :key="n" :value="n">{{ n }} 分</option>
           </select>
           <textarea v-model="reviewContent" rows="2" placeholder="说说商品怎么样…"></textarea>
+          <input type="file" accept="image/*" multiple class="review-file" @change="pickReviewImages" />
+          <div v-if="reviewImages.length" class="review-imgs">
+            <img v-for="(u, i) in reviewImages" :key="i" :src="u" alt="评价图" />
+          </div>
           <button class="ghost" @click="submitReview">提交评价</button>
         </div>
         <button class="m-btn" @click="buyFromDetail">立即购买</button>
@@ -402,7 +497,23 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
     <div v-if="addrModal" class="mask" @click.self="addrModal = false">
       <div class="sheet">
         <h3>填写收货信息</h3>
-        <p class="muted">{{ addrProduct?.name }} · 原价 <b class="price">¥{{ addrProduct?.price }}</b></p>
+        <p class="muted">{{ addrProduct?.name }} · 单价 <b class="price">¥{{ addrProduct?.price }}</b></p>
+        <div class="addr-field">
+          <label>规格（可选）</label>
+          <div class="coupon-pick">
+            <button v-for="sp in SPEC_PRESETS" :key="sp" class="chip"
+                    :class="{ on: buySpec === sp }" @click="buySpec = buySpec === sp ? '' : sp">{{ sp }}</button>
+          </div>
+        </div>
+        <div class="addr-field">
+          <label>购买数量</label>
+          <div class="qty-pick">
+            <button @click="buyQty = Math.max(1, buyQty - 1)">−</button>
+            <span>{{ buyQty }}</span>
+            <button @click="buyQty = Math.min(addrProduct?.stock || 99, buyQty + 1)">+</button>
+            <small>库存 {{ addrProduct?.stock }}</small>
+          </div>
+        </div>
         <div v-if="coupons.length" class="addr-field">
           <label>使用优惠券（可选）</label>
           <div class="coupon-pick">
@@ -411,8 +522,10 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
                     :class="{ on: String(selectedCoupon) === String(c.id) }"
                     @click="selectedCoupon = c.id">¥{{ c.amount }} 券</button>
           </div>
-          <p v-if="couponAmount" class="muted addr-tip">已抵扣 ¥{{ couponAmount }}，应付 <b class="price">¥{{ Math.max(0.01, (addrProduct?.price || 0) - couponAmount).toFixed(2) }}</b></p>
+          <p v-if="couponAmount" class="muted addr-tip">已抵扣 ¥{{ couponAmount }}</p>
         </div>
+        <p class="muted addr-tip">应付 <b class="price">¥{{ Math.max(0.01, (addrProduct?.price || 0) * buyQty - couponAmount).toFixed(2) }}</b>（{{ buyQty }} 件）</p>
+        <router-link to="/address-book" class="pick-addr">从地址簿选择 →</router-link>
         <div class="addr-field">
           <label>收货人姓名</label>
           <input v-model="receiver.name" class="addr-input" placeholder="请输入收货人姓名" />
@@ -521,6 +634,26 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .coupon-pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .coupon-pick .chip { border: 1px solid #e5e7eb; background: #fff; color: #6b7280; border-radius: 16px; padding: 5px 12px; font-size: 13px; }
 .coupon-pick .chip.on { border-color: #e11d48; background: #fff1f2; color: #e11d48; }
+/* 购物车入口 */
+.cart-link { float: right; position: relative; font-size: 20px; text-decoration: none; }
+.cart-badge { position: absolute; top: -6px; right: -10px; min-width: 16px; height: 16px; padding: 0 4px; background: #f5222d; color: #fff; border-radius: 8px; font-size: 10px; font-style: normal; line-height: 16px; text-align: center; }
+/* 搜索/筛选/排序 */
+.search-bar { position: relative; margin-bottom: 10px; }
+.search-input { width: 100%; height: 40px; border: 1px solid #e5e7eb; border-radius: 20px; padding: 0 38px 0 16px; font-size: 14px; background: #fff; }
+.search-input:focus { outline: none; border-color: #2563eb; }
+.clear { position: absolute; right: 12px; top: 10px; color: #9ca3af; font-size: 14px; }
+.filters { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.price-input { width: 78px; height: 30px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0 8px; font-size: 12px; }
+.tilde { color: #9ca3af; }
+.sorts { display: flex; gap: 4px; margin-left: auto; }
+.sorts button { font-size: 11px; padding: 4px 8px; border-radius: 12px; background: #f3f4f6; color: #6b7280; }
+.sorts button.on { background: #2563eb; color: #fff; }
+.sales { font-size: 11px; color: #9ca3af; margin-top: 5px; }
+.qty-pick { display: flex; align-items: center; gap: 12px; }
+.qty-pick button { width: 28px; height: 28px; border: 1px solid #e5e7eb; border-radius: 8px; background: #fff; font-size: 16px; }
+.qty-pick span { font-size: 15px; min-width: 20px; text-align: center; }
+.qty-pick small { color: #9ca3af; font-size: 11px; }
+.pick-addr { display: inline-block; font-size: 12px; color: #2563eb; margin: -4px 0 12px; }
 
 /* 商品详情弹窗 */
 .prod { cursor: pointer; }
@@ -559,4 +692,7 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 .d-review-form { text-align: left; background: #f9fafb; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
 .d-review-form select, .d-review-form textarea { width: 100%; margin-bottom: 8px; border: 1px solid #e5e7eb; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
 .d-review-form select { width: 60%; }
+.review-file { width: 100%; font-size: 11px; margin-bottom: 8px; }
+.review-imgs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
+.review-imgs img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; }
 </style>

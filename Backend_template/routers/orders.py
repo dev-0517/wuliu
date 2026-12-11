@@ -116,6 +116,24 @@ def change_status(oid: int, payload: StatusIn, db: Session = Depends(get_db), _:
             car = db.get(Vehicle, obj.vehicle_id)
             if car:
                 car.status = "idle"
+        # 担保交易：签收后资金才从平台划给商家
+        try:
+            from routers.shop import ensure_settlement
+            from routers.payments import _expected_amount
+            from models import Payment as _Pay
+            approved = db.scalar(select(_Pay).where(
+                _Pay.order_id == obj.id, _Pay.status == "approved"))
+            if approved:
+                amount = float(approved.amount or 0) or _expected_amount(db, obj)
+                owner_id = approved.user_id
+                ensure_settlement(db, obj, owner_id, amount)
+                obj.settlement_status = "settled"
+                # 生成取件码（签收完成）
+                if not obj.pickup_code:
+                    import random
+                    obj.pickup_code = "".join(random.choices("0123456789", k=6))
+        except Exception:
+            pass
     db.add(Track(order_id=obj.id, status=payload.status, location=payload.location, note=payload.note))
     # 通知归属用户 + 实时推送 + 签收送积分（失败不影响主流程）
     try:
