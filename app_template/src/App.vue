@@ -8,16 +8,24 @@ const unread = ref(0)
 let unreadTimer = null
 async function loadUnread() {
   try {
-    const [rows, reqs] = await Promise.all([
+    const [rows, reqs, agent] = await Promise.all([
       api.get('/mobile/chat/conversations'),
       api.get('/mobile/chat/friend/requests'),
+      api.get('/ai/agent/unread').catch(() => ({ unread: 0 })),
     ])
-    // 未读消息 + 待处理好友申请都要在消息 tab 上提示
-    unread.value = rows.reduce((n, c) => n + (c.unread || 0), 0) + reqs.length
+    // 未读消息 + 待处理好友申请 + 客服回复，都在消息 tab 上提示
+    unread.value = rows.reduce((n, c) => n + (c.unread || 0), 0) + reqs.length + (agent.unread || 0)
   } catch { /* 未登录或网络异常时静默 */ }
 }
-onMounted(() => { loadUnread(); unreadTimer = setInterval(loadUnread, 3000) })
-onUnmounted(() => clearInterval(unreadTimer))
+onMounted(() => {
+  loadUnread()
+  unreadTimer = setInterval(loadUnread, 3000)
+  window.addEventListener('ai-read', loadUnread)  // AI 页标记客服已读后立即刷新角标
+})
+onUnmounted(() => {
+  clearInterval(unreadTimer)
+  window.removeEventListener('ai-read', loadUnread)
+})
 // 7 项合并为 5 项：消息(含AI助手)、网点(含商城)。组内子页用顶部切换条跳转，路由保持不变。
 const tabs = [
   { path: '/', ico: '📦', label: '快递', match: ['/'] },

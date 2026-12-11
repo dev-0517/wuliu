@@ -809,12 +809,34 @@ def agent_reply(sid: int, body: AgentReplyIn, db: Session = Depends(get_db),
     if not s:
         raise HTTPException(404, "会话不存在")
     s.human_mode = 1  # 客服一旦回复，保持人工接管状态
+    s.agent_unread = (getattr(s, "agent_unread", 0) or 0) + 1  # 用户未读 +1，显示在消息 tab 角标
     s.updated_at = datetime.utcnow()
     m = AiMessage(session_id=sid, role="agent", content=body.content.strip()[:8000])
     db.add(m)
     db.commit()
     db.refresh(m)
     return {"id": m.id, "session_id": sid, "ok": True}
+
+
+@router.get("/agent/unread")
+def agent_unread(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """客服回复未读总数，供 APP 消息 tab 角标汇总。"""
+    rows = db.scalars(select(AiSession).where(AiSession.user_id == user.id)).all()
+    total = sum((getattr(s, "agent_unread", 0) or 0) for s in rows)
+    return {"unread": total}
+
+
+@router.post("/agent/read")
+def agent_read(session_id: int | None = None, db: Session = Depends(get_db),
+               user: User = Depends(current_user)):
+    """用户查看后清零客服未读：指定会话或该用户全部会话。"""
+    q = select(AiSession).where(AiSession.user_id == user.id)
+    if session_id:
+        q = q.where(AiSession.id == session_id)
+    for s in db.scalars(q).all():
+        s.agent_unread = 0
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/history")

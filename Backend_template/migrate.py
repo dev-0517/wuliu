@@ -38,6 +38,7 @@ NEW_COLUMNS = {
     },
     "ai_sessions": {
         "human_mode": "INT DEFAULT 0",
+        "agent_unread": "INT DEFAULT 0",
     },
 }
 

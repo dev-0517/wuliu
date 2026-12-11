@@ -57,9 +57,18 @@ onMounted(async () => {
       }))
     }
   } catch { /* 未登录或云端不可用，沿用本地 */ }
+  markRead()   // 进入 AI 页即视为已读客服回复
   startPoll()
 })
 onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
+
+// 标记客服回复已读并刷新全局消息角标
+async function markRead() {
+  try {
+    await api.post('/ai/agent/read', null, { params: sessionId.value ? { session_id: sessionId.value } : {} })
+    window.dispatchEvent(new Event('ai-read'))
+  } catch { /* 静默 */ }
+}
 
 // 人工模式下轮询云端：拉取客服(agent)回复，按 id 增量合并，避免重复
 async function pollAgentReplies() {
@@ -74,7 +83,7 @@ async function pollAgentReplies() {
         added = true
       }
     }
-    if (added) { scrollBottom(); speak(cloud[cloud.length - 1].content) }
+    if (added) { scrollBottom(); speak(cloud[cloud.length - 1].content); markRead() }
   } catch { /* 轮询失败静默 */ }
 }
 function startPoll() {

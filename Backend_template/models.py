@@ -212,6 +212,7 @@ class AiSession(Base):
     user_id: Mapped[int] = mapped_column(index=True)
     title: Mapped[str] = mapped_column(String(100), default="新对话")
     human_mode: Mapped[int] = mapped_column(Integer, default=0)  # 1=已转人工，由客服接管
+    agent_unread: Mapped[int] = mapped_column(Integer, default=0)  # 客服回复未读数，用户查看后清零
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

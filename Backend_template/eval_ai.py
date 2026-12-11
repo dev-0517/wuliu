@@ -22,6 +22,7 @@ def prepare_db():
             ("users", "bound_phone", "VARCHAR(20)"),
             ("ai_knowledge", "embedding", "TEXT"),
             ("ai_sessions", "human_mode", "INT DEFAULT 0"),
+            ("ai_sessions", "agent_unread", "INT DEFAULT 0"),
         ]:
             if table in insp.get_table_names():
                 cols = {c["name"] for c in insp.get_columns(table)}
@@ -134,6 +135,10 @@ def main():
         last = db.query(Msg).filter(Msg.session_id == s.id).order_by(Msg.id.desc()).first()
         check("最新消息是客服回复", last.role == "agent", last.role)
         check("回复后保持人工状态", ai._is_human_session(db, s.id) is True)
+        # 未读计数：客服回复 +1，用户查看后清零
+        check("客服回复未读+1", ai.agent_unread(db, test_user).get("unread", 0) >= 1)
+        ai.agent_read(session_id=s.id, db=db, user=test_user)
+        check("查看后未读清零", ai.agent_unread(db, test_user).get("unread", 0) == 0)
         # 转回 AI
         r2 = ai.human_mode(ai.HumanModeIn(enabled=False, session_id=s.id), db, test_user)
         check("转回 AI 生效", r2.get("human_mode") is False)
