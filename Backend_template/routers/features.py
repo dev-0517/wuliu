@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from db import get_db
+from db import bj_now, get_db
 from models import (AgentRating, AgentSetting, AgentTemplate, ErrorLog, Notification,
                     PointLog, PointOrder, Review, User)
 from realtime import push
@@ -217,27 +217,20 @@ def buy_points(body: PointBuyIn, db: Session = Depends(get_db), user: User = Dep
         raise HTTPException(400, "购买积分须在 100 ~ 100000 之间")
     if not ali.configured():
         raise HTTPException(400, "支付宝沙箱未配置，请联系管理员")
-    import base64 as b64
-    import io
     import time
     import uuid
-    import qrcode
     amount = _point_amount(points)
     order_no = "PTS" + str(int(time.time())) + uuid.uuid4().hex[:6].upper()
     order = PointOrder(order_no=order_no, user_id=user.id, points=points, amount=amount)
     db.add(order)
     db.commit()
-    try:
-        qr_text = ali.precreate_qr(order_no, amount, f"购买{points}积分")
-        img = qrcode.make(qr_text)
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        qr = "data:image/png;base64," + b64.b64encode(buf.getvalue()).decode()
-    except Exception as e:
-        db.delete(order)
-        db.commit()
-        raise HTTPException(502, f"生成支付宝二维码失败: {e}")
-    return {"ok": True, "order_no": order_no, "points": points, "amount": amount, "qr": qr}
+    # 电脑网站收银台：同时提供扫码与「登录支付宝账户付款」（虚拟账号密码）
+    url = ali.build_pay_url(
+        order_no, amount, f"购买{points}积分",
+        timestamp=bj_now().strftime("%Y-%m-%d %H:%M:%S"),
+        wap=False,
+    )
+    return {"ok": True, "order_no": order_no, "points": points, "amount": amount, "url": url}
 
 
 @router.get("/points/buy/status/{order_no}")

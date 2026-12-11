@@ -644,7 +644,11 @@ def alipay_return(request: Request, db: Session = Depends(get_db)):
         if params.get("trade_status") in ("TRADE_SUCCESS", "TRADE_FINISHED"):
             _record_ali_paid(db, params.get("out_trade_no", ""), params)
             status = "success"
-    order = db.scalar(select(Order).where(Order.order_no == params.get("out_trade_no", "")))
+    out_no = params.get("out_trade_no", "")
+    if out_no.startswith("PTS"):
+        # 积分购买：回跳积分页，前端据此查到账状态
+        return RedirectResponse(f"/app/#/points?ali_return={status}&no={out_no}")
+    order = db.scalar(select(Order).where(Order.order_no == out_no))
     if order:
         return RedirectResponse(f"/app/#/mall?ali_return={status}&oid={order.id}")
     return RedirectResponse("/app/#/mall")

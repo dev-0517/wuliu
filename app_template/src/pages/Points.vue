@@ -7,10 +7,6 @@ const logs = ref([])
 const cost = ref(100)
 const toast = ref('')
 const buyPoints = ref(500)
-const buyModal = ref(false)
-const buyQr = ref('')
-const buyOrder = ref('')
-const buyAmount = ref(0)
 const buyBusy = ref(false)
 
 async function load() {
@@ -38,31 +34,34 @@ async function buy() {
   buyBusy.value = true
   try {
     const d = await api.post('/points/buy', { points: Number(buyPoints.value) })
-    buyQr.value = d.qr
-    buyOrder.value = d.order_no
-    buyAmount.value = d.amount
-    buyModal.value = true
-    waitPaid(d.order_no)
-  } catch (e) { msg(e.message) } finally { buyBusy.value = false }
+    sessionStorage.setItem('pts_order', d.order_no)
+    window.location.href = d.url   // 跳转支付宝沙箱收银台：可用虚拟账号密码付款
+  } catch (e) { msg(e.message); buyBusy.value = false }
 }
 
-async function waitPaid(orderNo) {
-  for (let i = 0; i < 24; i++) {
-    await new Promise(r => setTimeout(r, 2500))
+// 收银台支付完成回跳：确认到账后刷新余额
+async function handleAliReturn() {
+  const m = location.hash.match(/ali_return=(\w+)&no=([A-Za-z0-9]+)/)
+  if (!m) return
+  history.replaceState(null, '', location.pathname + '#/points')
+  if (m[1] !== 'success') return msg('未完成支付宝付款，可重新发起')
+  msg('正在确认支付宝支付结果…')
+  for (let i = 0; i < 8; i++) {
+    await new Promise(r => setTimeout(r, 2000))
     try {
-      const s = await api.get(`/points/buy/status/${orderNo}`)
+      const s = await api.get(`/points/buy/status/${m[2]}`)
       if (s.paid) {
-        buyModal.value = false
         msg(`支付成功，${s.points} 积分已到账`)
         load()
         return
       }
-    } catch (e) { break }
+    } catch { break }
   }
-  msg('暂未查到到账结果，付款后请稍后查看积分明细')
+  msg('暂未查到到账结果，若已付款请稍后查看积分明细')
+  load()
 }
 
-onMounted(load)
+onMounted(() => { load(); handleAliReturn() })
 </script>
 
 <template>
@@ -84,7 +83,7 @@ onMounted(load)
 
     <div class="card buy">
       <h3>💙 支付宝沙箱购买积分</h3>
-      <p class="muted">100 分 = ¥1，支付成功后自动到账</p>
+      <p class="muted">100 分 = ¥1，跳转收银台可用虚拟账号密码付款</p>
       <div class="redeem-row">
         <input type="number" v-model.number="buyPoints" min="100" step="100" />
         <button class="ali" :disabled="buyBusy" @click="buy">{{ buyBusy ? '生成中…' : '支付宝购买' }}</button>
@@ -97,17 +96,6 @@ onMounted(load)
       <div><b>{{ l.reason }}</b><span>{{ l.time }}</span></div>
       <strong :class="l.change >= 0 ? 'plus' : 'minus'">{{ l.change >= 0 ? '+' : '' }}{{ l.change }}</strong>
     </div>
-    <!-- 积分购买二维码 -->
-    <div v-if="buyModal" class="mask" @click.self="buyModal = false">
-      <div class="sheet">
-        <h3>支付宝扫码付款</h3>
-        <img class="qr" :src="buyQr" alt="支付宝收款码" />
-        <p class="muted">用支付宝沙箱扫码支付 <b class="price">¥{{ buyAmount }}</b><br/>到账后自动关闭，请勿重复付款</p>
-        <p class="muted order-no">订单号 {{ buyOrder }}</p>
-        <button class="ghost" @click="buyModal = false">稍后再付</button>
-      </div>
-    </div>
-
     <div v-if="toast" class="toast">{{ toast }}</div>
   </div>
 </template>
@@ -125,13 +113,6 @@ onMounted(load)
 .redeem-row button.ali { background: #1677ff; }
 .buy h3 { margin: 0 0 6px; font-size: 15px; }
 .buy .muted { font-size: 12px; color: #9ca3af; margin: 0 0 10px; }
-.mask { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: flex-end; z-index: 50; }
-.sheet { width: 100%; max-width: 480px; margin: 0 auto; background: #fff; border-radius: 18px 18px 0 0; padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); text-align: center; }
-.sheet h3 { margin-bottom: 12px; }
-.qr { width: 200px; height: 200px; border-radius: 12px; border: 1px solid #eef0f4; }
-.price { color: #e11d48; font-size: 16px; }
-.order-no { font-size: 11px; word-break: break-all; }
-.ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; color: #6b7280; margin-top: 10px; }
 .sec-head { margin: 16px 12px 8px; font-size: 14px; }
 .empty { text-align: center; color: #9ca3af; font-size: 12px; padding: 24px; }
 .log { display: flex; justify-content: space-between; align-items: center; margin: 0 12px 6px; padding: 10px 12px; background: #fff; border-radius: 10px; }
