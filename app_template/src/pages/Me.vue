@@ -186,25 +186,23 @@ function toastMsg(msg) {
       <img v-if="profile.avatar" class="avatar" :src="profile.avatar" @click="pickAvatar" />
       <div v-else class="avatar avatar-txt" @click="pickAvatar">{{ (profile.display_name || user.username || '?')[0] }}</div>
       <input ref="avatarInput" type="file" accept="image/*" style="display:none" @change="onAvatarChange" />
-      <h1>{{ profile.display_name || user.username }}</h1>
+      <h1>{{ profile.display_name || user.username }}<span class="edit-nick" @click="editProfile">✎</span></h1>
       <p>点击头像可更换 · 注册于 {{ profile.created_at || '' }}</p>
     </div>
 
-    <div class="card row" @click="editProfile">
-      <span>✏️</span><b>修改昵称</b>
-      <span class="arrow">{{ profile.display_name || '未设置' }} ›</span>
-    </div>
-    <div class="card row" @click="openBind('phone')">
-      <span>📱</span><b>绑定手机号</b>
-      <span class="arrow">{{ profile.bound_phone || '未绑定' }} ›</span>
-    </div>
-    <div class="card row" @click="openBind('wechat')">
-      <span>💚</span><b>绑定微信</b>
-      <span class="arrow">{{ profile.bound_wechat || '未绑定' }} ›</span>
-    </div>
-    <div class="card row" @click="openBind('qq')">
-      <span>💙</span><b>绑定 QQ</b>
-      <span class="arrow">{{ profile.bound_qq || '未绑定' }} ›</span>
+    <div class="card group">
+      <div class="row" @click="openBind('phone')">
+        <span>📱</span><b>绑定手机号</b>
+        <span class="arrow">{{ profile.bound_phone || '未绑定' }} ›</span>
+      </div>
+      <div class="row" @click="openBind('wechat')">
+        <span>💚</span><b>绑定微信</b>
+        <span class="arrow">{{ profile.bound_wechat || '未绑定' }} ›</span>
+      </div>
+      <div class="row" @click="openBind('qq')">
+        <span>💙</span><b>绑定 QQ</b>
+        <span class="arrow">{{ profile.bound_qq || '未绑定' }} ›</span>
+      </div>
     </div>
 
     <div class="card row" @click="openQr">
@@ -214,10 +212,12 @@ function toastMsg(msg) {
 
     <div class="card row" @click="router.push('/notifications')"><span>🔔</span><b>消息通知</b><span class="arrow">{{ noticeUnread ? noticeUnread + ' 条未读 ›' : '查看通知 ›' }}</span></div>
     <div class="card row" @click="router.push('/points')"><span>🎁</span><b>我的积分</b><span class="arrow">{{ points }} 分 ›</span></div>
-    <div class="card row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
-    <div class="card row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
-    <div class="card row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
-    <div class="card row" @click="router.push('/location')"><span>📍</span><b>定位系统</b><span class="arrow">地址坐标 / 地图选点 / 定位 / 转换 ›</span></div>
+    <div class="card group">
+      <div class="row" @click="router.push('/my-orders')"><span>📦</span><b>我的快递</b><span class="arrow">›</span></div>
+      <div class="row" @click="router.push('/branches')"><span>🏪</span><b>附近网点 / 寄件</b><span class="arrow">›</span></div>
+      <div class="row" @click="router.push('/mall')"><span>🛍️</span><b>商城购物</b><span class="arrow">›</span></div>
+      <div class="row" @click="router.push('/location')"><span>📍</span><b>定位系统</b><span class="arrow">地址坐标 / 地图选点 / 定位 / 转换 ›</span></div>
+    </div>
 
     <div class="sec-head"><b>📷 个人相册</b><span class="muted" @click="pickAlbum" style="cursor:pointer">{{ uploading ? '上传中…' : '＋ 上传照片/视频' }}</span></div>
     <div class="card">
@@ -314,7 +314,12 @@ function toastMsg(msg) {
   font-size: 26px; font-weight: 700;
 }
 .hero { text-align: center; }
+.hero h1 { display: inline-flex; align-items: center; gap: 6px; }
+.edit-nick { font-size: 14px; color: #93c5fd; cursor: pointer; padding: 2px 4px; }
 .hero p { font-size: 12px; opacity: .8; }
+.card.group { padding: 4px 14px; }
+.card.group .row { padding: 12px 0; }
+.card.group .row + .row { border-top: 1px solid #f0f2f6; }
 .row { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .row b { flex: 1; font-size: 15px; }
 .row .arrow { color: #9ca3af; font-size: 13px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
