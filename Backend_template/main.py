@@ -1,3 +1,4 @@
+import threading
 import time
 from contextlib import asynccontextmanager
 
@@ -12,8 +13,26 @@ from routers import ai, album, analytics, auth, chat, map as map_router, mobile,
 from seed import ensure_extra_fleet, seed
 
 
+_INIT_LOCK = threading.Lock()
+_INIT_DONE = False
+
+
 def init_db(retries: int = 30, delay: int = 2) -> None:
-    """容器启动时数据库可能还没就绪，仅对连接失败重试；建表与种子数据只跑一次。"""
+    """容器启动时数据库可能还没就绪，仅对连接失败重试；建表与种子数据只跑一次。
+
+    serve.py 用两个 uvicorn.Server（HTTP+HTTPS）跑同一 app，lifespan 会触发两次，
+    必须用锁+标记保证 create_all 只执行一次，否则 MySQL 并发 DDL 会报
+    "Table was skipped ... concurrent DDL" 导致启动失败、HTTPS 线程退出。
+    """
+    global _INIT_DONE
+    with _INIT_LOCK:
+        if _INIT_DONE:
+            return
+        _init_db_inner(retries, delay)
+        _INIT_DONE = True
+
+
+def _init_db_inner(retries: int = 30, delay: int = 2) -> None:
     for attempt in range(retries):
         try:
             with engine.connect() as conn:
@@ -25,7 +44,10 @@ def init_db(retries: int = 30, delay: int = 2) -> None:
             print(f"[init] 数据库未就绪，{delay}s 后重试（{attempt + 1}/{retries}）：{exc}")
             time.sleep(delay)
 
-    Base.metadata.create_all(bind=engine)
+    try:
+        Base.metadata.create_all(bind=engine)
+    except Exception as exc:  # noqa: BLE001  表已存在等竞态不致命
+        print(f"[init] create_all 跳过（已存在或并发）：{exc}")
     from migrate import migrate_columns
     migrate_columns()
     with SessionLocal() as db:
