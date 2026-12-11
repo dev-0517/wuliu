@@ -261,9 +261,11 @@ def _clear_default(db: Session, user_id: int):
 # ==================== 售后 ====================
 def _eligible_orders(db: Session, user: User):
     phones = {user.username, user.bound_phone} - {""}
+    if not phones:
+        return []
     rows = db.scalars(select(Order).where(or_(
-        *[or_(Order.receiver_phone == p, Order.sender_phone == p) for p in phones])).all()
-    ) if phones else []
+        *[or_(Order.receiver_phone == p, Order.sender_phone == p) for p in phones])
+    )).all()
     return [o for o in rows if o.status in ("delivered", "transit", "picked")]
 
 
