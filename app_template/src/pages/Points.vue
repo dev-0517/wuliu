@@ -4,6 +4,7 @@ import api from '../api'
 
 const balance = ref(0)
 const logs = ref([])
+const coupons = ref([])
 const cost = ref(100)
 const toast = ref('')
 const buyPoints = ref(500)
@@ -15,6 +16,7 @@ async function load() {
     balance.value = d.balance ?? 0
     logs.value = d.items || []
   } catch { /* 静默 */ }
+  try { coupons.value = await api.get('/points/coupons') } catch { /* 静默 */ }
 }
 function msg(s) { toast.value = s; setTimeout(() => { toast.value = '' }, 2500) }
 
@@ -24,7 +26,7 @@ async function redeem() {
   try {
     const d = await api.post('/points/redeem', { cost: Number(cost.value) })
     balance.value = d.balance
-    msg(`兑换成功，已使用 ${cost.value} 积分`)
+    msg(`兑换成功，获得 ¥${d.coupon?.amount ?? (Number(cost.value) / 100)} 优惠券`)
     load()
   } catch (e) { msg(e.message) }
 }
@@ -73,8 +75,8 @@ onMounted(() => { load(); handleAliReturn() })
     </header>
 
     <div class="card redeem">
-      <h3>积分兑换优惠券权益</h3>
-      <p class="muted">100 积分起兑，兑换后客服会在下单时为你说明用法</p>
+      <h3>积分兑换优惠券</h3>
+      <p class="muted">100 积分 = ¥1 券，下单结算时可直接抵扣</p>
       <div class="redeem-row">
         <input type="number" v-model.number="cost" min="100" step="50" />
         <button @click="redeem">兑换</button>
@@ -88,6 +90,16 @@ onMounted(() => { load(); handleAliReturn() })
         <input type="number" v-model.number="buyPoints" min="100" step="100" />
         <button class="ali" :disabled="buyBusy" @click="buy">{{ buyBusy ? '生成中…' : '支付宝购买' }}</button>
       </div>
+    </div>
+
+    <div class="sec-head"><b>我的优惠券</b></div>
+    <div v-if="!coupons.length" class="empty">还没有优惠券，兑换后下单可抵扣</div>
+    <div v-for="c in coupons" :key="c.id" class="log coupon">
+      <div>
+        <b>¥{{ c.amount }} 抵扣券</b>
+        <span>{{ c.code }} · {{ c.time }}</span>
+      </div>
+      <strong :class="c.status === 'unused' ? 'plus' : 'used'">{{ c.status === 'unused' ? '待使用' : '已使用' }}</strong>
     </div>
 
     <div class="sec-head"><b>积分明细</b></div>
@@ -121,5 +133,7 @@ onMounted(() => { load(); handleAliReturn() })
 .log strong { font-size: 16px; }
 .log .plus { color: #e11d48; }
 .log .minus { color: #16a34a; }
+.log .used { color: #9ca3af; font-size: 13px; }
+.log.coupon strong { font-size: 13px; }
 .toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 8px 16px; border-radius: 18px; font-size: 13px; z-index: 99; }
 </style>

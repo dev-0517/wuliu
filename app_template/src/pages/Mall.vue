@@ -32,6 +32,19 @@ function fmtRemain(s) {
 }
 
 // 支付弹窗状态
+// 下单可选优惠券（仅待使用的券）
+const coupons = ref([])
+const selectedCoupon = ref('')
+async function loadCoupons() {
+  try {
+    coupons.value = (await api.get('/points/coupons')).filter(c => c.status === 'unused')
+  } catch { coupons.value = [] }
+}
+const couponAmount = computed(() => {
+  const c = coupons.value.find(x => String(x.id) === String(selectedCoupon.value))
+  return c ? Number(c.amount) : 0
+})
+
 const payModal = ref(false)
 const payProduct = ref(null)
 const payOrder = ref(null)      // { order_id, amount }
@@ -160,6 +173,8 @@ onMounted(load)
 
 function buy(p) {
   addrProduct.value = p
+  selectedCoupon.value = ''
+  loadCoupons()
   addrModal.value = true
 }
 
@@ -199,6 +214,7 @@ async function submitBuy() {
       address: info.address,
       dest_lng: dest?.lng, dest_lat: dest?.lat,
       origin_lng: origin?.lng, origin_lat: origin?.lat,
+      coupon_id: selectedCoupon.value || null,
     })
     payProduct.value = p
     payOrder.value = data
@@ -386,7 +402,17 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
     <div v-if="addrModal" class="mask" @click.self="addrModal = false">
       <div class="sheet">
         <h3>填写收货信息</h3>
-        <p class="muted">{{ addrProduct?.name }} · <b class="price">¥{{ addrProduct?.price }}</b></p>
+        <p class="muted">{{ addrProduct?.name }} · 原价 <b class="price">¥{{ addrProduct?.price }}</b></p>
+        <div v-if="coupons.length" class="addr-field">
+          <label>使用优惠券（可选）</label>
+          <div class="coupon-pick">
+            <button class="chip" :class="{ on: !selectedCoupon }" @click="selectedCoupon = ''">不使用</button>
+            <button v-for="c in coupons" :key="c.id" class="chip"
+                    :class="{ on: String(selectedCoupon) === String(c.id) }"
+                    @click="selectedCoupon = c.id">¥{{ c.amount }} 券</button>
+          </div>
+          <p v-if="couponAmount" class="muted addr-tip">已抵扣 ¥{{ couponAmount }}，应付 <b class="price">¥{{ Math.max(0.01, (addrProduct?.price || 0) - couponAmount).toFixed(2) }}</b></p>
+        </div>
         <div class="addr-field">
           <label>收货人姓名</label>
           <input v-model="receiver.name" class="addr-input" placeholder="请输入收货人姓名" />
@@ -492,6 +518,9 @@ function statusLabel(s) { return { paid: '审核中', approved: '已发货', rej
 }
 .addr-input:focus { outline: none; border-color: #2563eb; }
 .addr-tip { text-align: center !important; margin-bottom: 12px !important; }
+.coupon-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.coupon-pick .chip { border: 1px solid #e5e7eb; background: #fff; color: #6b7280; border-radius: 16px; padding: 5px 12px; font-size: 13px; }
+.coupon-pick .chip.on { border-color: #e11d48; background: #fff1f2; color: #e11d48; }
 
 /* 商品详情弹窗 */
 .prod { cursor: pointer; }

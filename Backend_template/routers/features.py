@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
-from models import (AgentRating, AgentSetting, AgentTemplate, ErrorLog, Notification,
+from models import (AgentRating, AgentSetting, AgentTemplate, Coupon, ErrorLog, Notification,
                     PointLog, PointOrder, Review, User)
 from realtime import push
 from security import current_user
@@ -261,20 +261,75 @@ def record_point_paid(db: Session, order_no: str, params: dict) -> bool:
     return True
 
 
+import secrets as _secrets
+
+
+def coupon_for_order(db: Session, coupon_id, user_id: int):
+    """下单选券校验：归属本人、未使用、未被其他订单占用。返回券或 None。"""
+    if not coupon_id:
+        return None
+    try:
+        cid = int(coupon_id)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "优惠券参数无效")
+    c = db.get(Coupon, cid)
+    if not c or c.user_id != user_id or c.status != "unused" or c.order_id is not None:
+        raise HTTPException(400, "优惠券不可用或已被使用")
+    return c
+
+
+def mark_coupon_used(db: Session, order_id: int):
+    """支付确认后核销该订单占用的券。"""
+    c = db.scalar(select(Coupon).where(Coupon.order_id == order_id, Coupon.status == "unused"))
+    if c:
+        c.status = "used"
+        c.used_at = bj_now()
+        db.flush()
+
+
+def release_coupon(db: Session, order_id: int):
+    """订单取消/超时释放券，恢复可用。"""
+    c = db.scalar(select(Coupon).where(Coupon.order_id == order_id, Coupon.status == "unused"))
+    if c:
+        c.order_id = None
+        db.flush()
+
+
+def _coupon_amount(cost_points: int) -> float:
+    """100 积分 = ¥1 抵扣，向下取整到分，最低 ¥0.01。"""
+    return round(max(1, cost_points) / 100, 2)
+
+
+@router.get("/points/coupons")
+def my_coupons(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """我的优惠券：unused=可用，used=已核销。"""
+    rows = db.scalars(select(Coupon).where(Coupon.user_id == user.id)
+                      .order_by(Coupon.id.desc()).limit(50)).all()
+    return [{"id": c.id, "code": c.code, "amount": float(c.amount),
+             "cost_points": c.cost_points, "status": c.status,
+             "order_id": c.order_id, "time": _bj(c.created_at)} for c in rows]
+
+
 @router.post("/points/redeem")
 def redeem_points(body: dict, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """积分兑换：目前兑换为优惠券权益（记账），不侵入支付金额，仅作会员权益展示。"""
+    """积分兑换：扣积分并生成一张等额抵扣券（100 分 = ¥1），下单时可选用。"""
     cost = int(body.get("cost") or 100)
     if cost <= 0:
         raise HTTPException(400, "兑换积分须为正数")
     bal = getattr(user, "points", 0) or 0
     if bal < cost:
         raise HTTPException(400, f"积分不足，当前 {bal} 分")
-    grant_points(db, user.id, -cost, f"兑换权益 -{cost}分")
+    amount = _coupon_amount(cost)
+    grant_points(db, user.id, -cost, f"兑换 ¥{amount} 优惠券 -{cost}分")
+    coupon = Coupon(code="CP" + str(int(datetime.now().timestamp())) + _secrets.token_hex(3).upper(),
+                    user_id=user.id, amount=amount, cost_points=cost, status="unused")
+    db.add(coupon)
     n = _notice(db, user.id, "system", "兑换成功",
-                f"已使用 {cost} 积分兑换优惠券权益，客服将在下单时为你说明使用方式")
+                f"已用 {cost} 积分兑换 ¥{amount} 优惠券，下单时可抵扣")
     db.commit()
-    return {"ok": True, "balance": db.get(User, user.id).points, "notice_id": n.id}
+    return {"ok": True, "balance": db.get(User, user.id).points,
+            "coupon": {"id": coupon.id, "code": coupon.code, "amount": amount},
+            "notice_id": n.id}
 
 
 # ---------------- 运营监控 / 错误日志 ----------------

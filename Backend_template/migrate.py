@@ -28,6 +28,8 @@ NEW_COLUMNS = {
         "origin_lat": "DECIMAL(10,6)",
         "dest_lng": "DECIMAL(10,6)",
         "dest_lat": "DECIMAL(10,6)",
+        "coupon_id": "INT",
+        "coupon_discount": "DECIMAL(10,2) DEFAULT 0",
     },
     "payments": {
         "verified": "INT DEFAULT 0",

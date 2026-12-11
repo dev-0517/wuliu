@@ -20,10 +20,13 @@ def _admin(user: User) -> User:
 
 
 def _expected_amount(db: Session, order: Order) -> float:
-    """商城单应付金额取商品价格（remark 带 #pid）。"""
+    """商城单应付 = 商品价格（remark #pid）- 优惠券抵扣。"""
     m = re.search(r"#(\d+)", order.remark or "")
     p = db.get(Product, int(m.group(1))) if m else None
-    return float(p.price) if p else 0.0
+    if not p:
+        return 0.0
+    discount = float(getattr(order, "coupon_discount", 0) or 0)
+    return round(max(0.01, float(p.price) - discount), 2)
 
 
 def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: str) -> None:

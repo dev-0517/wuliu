@@ -269,6 +269,10 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
             return v if -180 <= v <= 180 else None
         except (TypeError, ValueError):
             return None
+    # 优惠券：校验归属与可用性，抵扣额下单即锁定
+    from routers.features import coupon_for_order
+    coupon = coupon_for_order(db, payload.get("coupon_id"), user.id)
+    discount = float(coupon.amount) if coupon else 0.0
     order = _create_order(
         db,
         sender_name="智慧商城仓库",
@@ -284,8 +288,14 @@ def buy(pid: int, payload: dict, user: User = Depends(current_user), db: Session
         weight_kg=round(random.uniform(0.5, 3.0), 2),
         remark=f"商城下单 #{p.id}",
     )
+    if coupon:
+        order.coupon_id = coupon.id            # 占用券
+        order.coupon_discount = discount
+        coupon.order_id = order.id
+        db.flush()
+    payable = round(max(0.01, float(p.price) - discount), 2)
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
-            "amount": float(p.price),
+            "amount": payable, "discount": discount,
             "message": "下单成功，请完成支付，审核通过后即派发货物"}
 
 
@@ -319,6 +329,8 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
                 db.add(Track(order_id=o.id, status="cancelled",
                              location=o.sender_address or "",
                              note="超时未支付，订单自动取消"))
+                from routers.features import release_coupon
+                release_coupon(db, o.id)   # 超时释放未核销的券
                 expired.append(o)
             else:
                 expire_in = remain
@@ -330,7 +342,8 @@ def my_orders(user: User = Depends(current_user), db: Session = Depends(get_db))
             "payable": payable, "paid": o.id in paid_ids,
             "product_id": prod.id if prod else None,
             "driver_id": o.driver_id,
-            "amount": float(prod.price) if prod else 0.0,
+            "amount": round(max(0.01, float(prod.price) - float(getattr(o, "coupon_discount", 0) or 0)), 2) if prod else 0.0,
+            "coupon_discount": float(getattr(o, "coupon_discount", 0) or 0),
             "expire_in": expire_in,
             "contact_phone": CONTACT_PHONE,
             "created_at": (o.created_at + timedelta(hours=8)).strftime("%m-%d %H:%M"),
@@ -483,12 +496,15 @@ def nearby(lat: float = 30.28, lon: float = 120.15, db: Session = Depends(get_db
 
 # ---------- 支付（扫码收款 + 后台审核） ----------
 def _mall_amount(db: Session, order: Order) -> float:
-    """商城单金额取商品价格（remark 带 #pid）；寄件单不在线支付。"""
+    """商城单应付 = 商品价格（remark #pid）- 下单锁定的优惠券抵扣；寄件单不在线支付。"""
     m = re.search(r"#(\d+)", order.remark or "")
     if not m:
         return 0.0
     p = db.get(Product, int(m.group(1)))
-    return float(p.price) if p else 0.0
+    if not p:
+        return 0.0
+    discount = float(getattr(order, "coupon_discount", 0) or 0)
+    return round(max(0.01, float(p.price) - discount), 2)
 
 
 def _ensure_not_paid(db: Session, oid: int):
@@ -527,6 +543,8 @@ def pay_confirm(oid: int, payload: dict, user: User = Depends(current_user), db:
     _ensure_not_paid(db, oid)
     rec = Payment(order_id=oid, user_id=user.id, method=method, amount=amount)
     db.add(rec)
+    from routers.features import mark_coupon_used
+    mark_coupon_used(db, oid)   # 支付确认即核销优惠券
     db.commit()
     db.refresh(rec)
     return {"ok": True, "payment_id": rec.id,
@@ -561,6 +579,8 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
     rec = Payment(order_id=order.id, user_id=owner.id, method="alipay",
                   amount=float(amount) if amount else _mall_amount(db, order), verified=1)
     db.add(rec)
+    from routers.features import mark_coupon_used
+    mark_coupon_used(db, order.id)   # 支付宝到账核销优惠券
     db.commit()
     print(f"[alipay] 订单{order_no}支付成功，已生成支付记录 id={rec.id} amount={rec.amount}")
     # 到账已验签：自动核验通过就直接派发，异常记录留下原因等人工处理
@@ -695,6 +715,8 @@ def cancel_order(oid: int, user: User = Depends(current_user), db: Session = Dep
     if pay_rec:
         pay_rec.status = "rejected"
         pay_rec.reviewed_at = bj_now()
+    from routers.features import release_coupon
+    release_coupon(db, order.id)   # 取消订单释放未核销的券
     db.commit()
     return {"ok": True, "message": "订单已取消"}
 

@@ -24,6 +24,8 @@ def prepare_db():
             ("ai_knowledge", "embedding", "TEXT"),
             ("ai_sessions", "human_mode", "INT DEFAULT 0"),
             ("ai_sessions", "agent_unread", "INT DEFAULT 0"),
+            ("orders", "coupon_id", "INT"),
+            ("orders", "coupon_discount", "DECIMAL(10,2) DEFAULT 0"),
         ]:
             if table in insp.get_table_names():
                 cols = {c["name"] for c in insp.get_columns(table)}
@@ -171,9 +173,20 @@ def main():
     check("积分累计正确", bal == before + 35, f"{before}->{bal}")
     logs = features.my_points(db=db, user=eval_user).get("items", [])
     check("积分流水落库", any(l["change"] == 35 for l in logs))
-    if bal >= 100:
-        redeemed = features.redeem_points({"cost": 100}, db=db, user=eval_user)
-        check("积分兑换扣减", redeemed.get("balance") == bal - 100)
+    # 补分到 >=100，保证兑换校验稳定执行（不依赖历史数据）
+    if bal < 100:
+        features.grant_points(db, eval_user.id, 100 - bal, "评测补分")
+        bal = getattr(db.get(User, eval_user.id), "points", 0) or 0
+    redeemed = features.redeem_points({"cost": 100}, db=db, user=eval_user)
+    check("积分兑换扣减", redeemed.get("balance") == bal - 100)
+    check("兑换生成优惠券", bool(redeemed.get("coupon", {}).get("code")))
+    cps = features.my_coupons(db=db, user=eval_user)
+    check("券出现在我的券列表", any(c["code"] == redeemed["coupon"]["code"] for c in cps))
+    check("100分兑¥1券", features._coupon_amount(100) == 1.0)
+    # 核销/释放 helper 幂等，不抛异常
+    features.mark_coupon_used(db, -1)
+    features.release_coupon(db, -1)
+    check("券核销释放幂等", True)
 
     # 客服在线状态：默认上线 + staff 可切换
     st = features.agent_status(db=db, _=eval_user)

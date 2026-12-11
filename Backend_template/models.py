@@ -80,6 +80,8 @@ class Order(Base):
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"), nullable=True)
     goods: Mapped[str] = mapped_column(String(120), default="")
     weight_kg: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    coupon_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 下单使用的优惠券
+    coupon_discount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)  # 券抵扣金额（下单时锁定）
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -330,6 +332,21 @@ class PointOrder(Base):
     amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending / paid
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class Coupon(Base):
+    """优惠券：积分兑换生成，下单时选用，支付审核后核销。"""
+    __tablename__ = "coupons"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    amount: Mapped[float] = mapped_column(Numeric(10, 2))       # 抵扣金额（元）
+    cost_points: Mapped[int] = mapped_column(Integer, default=0)  # 兑换花费积分
+    status: Mapped[str] = mapped_column(String(20), default="unused", index=True)  # unused/used
+    order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 核销关联订单
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class ErrorLog(Base):
