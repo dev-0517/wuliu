@@ -2,14 +2,11 @@
 import { onMounted, ref } from 'vue'
 import api from '../api'
 import TrendChart from '../components/TrendChart.vue'
-import BarTrend from '../components/BarTrend.vue'
 import Donut from '../components/Donut.vue'
 import Rank from '../components/Rank.vue'
 
 const days = ref(14)
-const tab = ref('mine')
 const mine = ref(null)
-const plat = ref(null)
 const summary = ref('')
 const summaryLoading = ref(false)
 const error = ref('')
@@ -18,12 +15,8 @@ const loading = ref(false)
 async function load() {
   loading.value = true
   try {
-    const [m, p] = await Promise.all([
-      api.get('/analytics/mine', { params: { days: days.value } }),
-      api.get('/analytics/overview', { params: { days: days.value } }),
-    ])
-    mine.value = m
-    plat.value = p
+    // 只请求当前用户自己的数据，不请求平台运营数据
+    mine.value = await api.get('/analytics/mine', { params: { days: days.value } })
     error.value = ''
   } catch (e) {
     error.value = e.message || '加载失败'
@@ -37,7 +30,7 @@ async function genSummary() {
   summary.value = ''
   try {
     const r = await api.post('/analytics/summary',
-      { scope: tab.value === 'mine' ? 'mine' : 'platform' }, { timeout: 120000 })
+      { scope: 'mine' }, { timeout: 120000 })
     summary.value = r.answer
   } catch (e) {
     summary.value = `生成失败：${e.message}`
@@ -98,8 +91,8 @@ onMounted(load)
     <header class="hero">
       <div class="hero-ico">◔</div>
       <div class="hero-text">
-        <h1>数据分析</h1>
-        <p>我的快递消费 + 平台运营，数据说话</p>
+        <h1>我的数据分析</h1>
+        <p>只看自己的快递与消费，数据说话</p>
       </div>
     </header>
 
@@ -117,13 +110,8 @@ onMounted(load)
 
     <div v-if="error" class="err">{{ error }}</div>
 
-    <div class="seg">
-      <button :class="{ on: tab === 'mine' }" @click="tab = 'mine'; summary = ''">我的分析</button>
-      <button :class="{ on: tab === 'platform' }" @click="tab = 'platform'; summary = ''">平台洞察</button>
-    </div>
-
-    <!-- ============ 我的分析 ============ -->
-    <template v-if="mine && tab === 'mine'">
+    <!-- 全部为当前用户可见的个人数据 -->
+    <template v-if="mine">
       <div class="kpis">
         <div v-for="k in ['我的运单','运输中','已签收','我的支付','花费合计','本期花费','待支付','总重量kg']" :key="k" class="kpi">
           <span>{{ k }}</span><b>{{ mine.kpi[k] }}<i v-if="k === '花费合计' || k === '本期花费'">元</i><i v-if="k === '总重量kg'">kg</i></b>
@@ -181,56 +169,9 @@ onMounted(load)
       </div>
     </template>
 
-    <!-- ============ 平台洞察 ============ -->
-    <template v-if="plat && tab === 'platform'">
-      <div class="kpis">
-        <div v-for="k in ['总运单','本期新增','完成率','取消率','支付总额','车辆利用率']" :key="k" class="kpi">
-          <span>{{ k }}</span><b>{{ plat.kpi[k] }}<i v-if="['完成率','取消率','车辆利用率'].includes(k)">%</i><i v-if="k === '支付总额'">元</i></b>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="t">每日新增运单 <small>近 {{ days }} 天</small></div>
-        <BarTrend :labels="plat.trend.labels" :values="plat.trend.orders" unit="单" />
-      </div>
-
-      <div class="card">
-        <div class="t">运单状态占比</div>
-        <Donut :items="plat.order_status" />
-      </div>
-
-      <div class="card">
-        <div class="t">取消原因</div>
-        <Rank :items="plat.cancel_reasons" />
-      </div>
-
-      <div class="card">
-        <div class="t">商品销量排行</div>
-        <Rank :items="plat.goods_rank" value-key="orders" />
-      </div>
-
-      <div class="card">
-        <div class="t">网点货量排行</div>
-        <Rank :items="plat.branch_rank.map(x => ({ label: x.name, value: x.orders }))" />
-      </div>
-
-      <div class="card">
-        <div class="t">运营预警 <small>系统自动巡检</small></div>
-        <div v-for="(a, i) in plat.alerts.items" :key="i" class="alert" :class="a.level">
-          <span class="lvl">{{ a.level === 'high' ? '高' : a.level === 'medium' ? '中' : '低' }}</span>
-          <div><b>{{ a.title }}</b><small>{{ a.detail }}</small></div>
-        </div>
-      </div>
-
-      <div class="card note">
-        空闲司机 {{ plat.kpi['空闲司机'] }} 名、在途车辆 {{ plat.kpi['在途车辆'] }} 辆。
-        车辆位置按运输进度估算，不是司机手机的真实 GPS。
-      </div>
-    </template>
-
     <div class="card ai-card">
       <button class="m-btn" :disabled="summaryLoading" @click="genSummary">
-        {{ summaryLoading ? 'AI 正在分析全部数据…' : (tab === 'mine' ? 'AI 生成我的数据分析' : 'AI 生成平台分析报告') }}
+        {{ summaryLoading ? 'AI 正在分析我的数据…' : 'AI 生成我的数据分析' }}
       </button>
       <div v-if="summary" class="md" v-html="md(summary)"></div>
     </div>
@@ -244,9 +185,6 @@ onMounted(load)
 .tools select { flex: 1; }
 .tools button { width: auto; padding: 0 16px; background: #2563eb; color: #fff; border-color: #2563eb; }
 .err { background: #fee2e2; color: #b91c1c; padding: 10px; border-radius: 10px; margin-bottom: 12px; font-size: 12px; }
-.seg { display: flex; background: #e8edf5; border-radius: 10px; padding: 3px; margin-bottom: 12px; }
-.seg button { flex: 1; background: transparent; color: #6b7280; padding: 8px 0; border-radius: 8px; font-size: 13px; }
-.seg button.on { background: #fff; color: #2563eb; font-weight: 600; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
 .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
 .kpi { background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 2px 10px rgba(31,41,55,.06); display: flex; flex-direction: column; gap: 4px; }
 .kpi span { color: #9ca3af; font-size: 11px; }
@@ -261,20 +199,11 @@ onMounted(load)
 .mini-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-row b { color: #2563eb; flex-shrink: 0; }
 .mini-row small { color: #9ca3af; flex-shrink: 0; font-size: 10px; }
-.note { font-size: 12px; color: #6b7280; line-height: 1.7; }
 .cmp { display: flex; gap: 10px; }
 .cmp > div { flex: 1; background: #f8faff; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 3px; }
 .cmp span { color: #9ca3af; font-size: 11px; }
 .cmp b { font-size: 20px; color: #2563eb; }
 .cmp small { color: #9ca3af; font-size: 10px; }
-.alert { display: flex; gap: 8px; align-items: flex-start; padding: 9px 0; border-bottom: 1px solid #f3f4f6; }
-.alert:last-child { border-bottom: none; }
-.alert .lvl { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 11px; display: flex; align-items: center; justify-content: center; }
-.alert.high .lvl { background: #dc2626; }
-.alert.medium .lvl { background: #d97706; }
-.alert.low .lvl { background: #0d9488; }
-.alert b { font-size: 13px; display: block; }
-.alert small { color: #9ca3af; font-size: 11px; line-height: 1.5; }
 .ai-card .m-btn { width: 100%; }
 .md { margin-top: 12px; font-size: 13px; line-height: 1.7; }
 .md h4 { font-size: 14px; color: #2563eb; margin: 10px 0 5px; }

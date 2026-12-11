@@ -455,4 +455,5 @@ def summary(body: SummaryIn, user: User = Depends(current_user), db: Session = D
         "请根据当前用户数据，生成一份详细的个人快递与消费分析报告："
         "整体结论、我的运单状态、消费金额与支付方式、常买商品、待办事项以及建议。"
     )
-    return {"answer": ask_qwen(question, [], db, user)}
+    # 个人版只注入当前用户数据，禁止 AI 触碰平台全站数据
+    return {"answer": ask_qwen(question, [], db, user, scope=body.scope)}
