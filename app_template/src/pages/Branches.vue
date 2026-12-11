@@ -242,7 +242,9 @@ function toastMsg(msg) { toast.value = msg; setTimeout(() => toast.value = '', 2
 
 // ---------- 寄件 ----------
 const showSend = ref(false)
-const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 })
+const serviceType = ref(String(route.query.service || 'express'))
+const serviceName = String(route.query.service || 'express') === 'logistics' ? '发物流' : '寄快递'
+const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: serviceName, weight_kg: 1 })
 const sending = ref(false)
 async function submitSend() {
   sending.value = true
@@ -260,7 +262,7 @@ async function submitSend() {
       dest = await geocode(form.value.receiver_address)
     } catch { /* 定位失败仍可寄件，后端按城市估算 */ }
     const payload = {
-      ...form.value, sender_address: senderAddress,
+      ...form.value, sender_address: senderAddress, service_type: serviceType.value,
       origin_lng: pos.value[0], origin_lat: pos.value[1],
       dest_lng: dest?.lng, dest_lat: dest?.lat,
     }

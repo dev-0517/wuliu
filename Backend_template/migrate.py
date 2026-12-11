@@ -16,6 +16,7 @@ NEW_COLUMNS = {
         "bound_wechat": "VARCHAR(80)",
         "bound_qq": "VARCHAR(80)",
         "points": "INT DEFAULT 0",
+        "balance": "DECIMAL(10,2) DEFAULT 0",
     },
     "products": {
         "image": "VARCHAR(300)",
@@ -35,6 +36,10 @@ NEW_COLUMNS = {
         "spec": "VARCHAR(60)",
         "settlement_status": "VARCHAR(20) DEFAULT 'unsettled'",
         "pickup_code": "VARCHAR(20)",
+        "service_type": "VARCHAR(30) DEFAULT 'express'",
+    },
+    "coupons": {
+        "source": "VARCHAR(20) DEFAULT 'redeem'",
     },
     "reviews": {
         "images": "TEXT",

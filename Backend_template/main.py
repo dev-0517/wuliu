@@ -93,11 +93,12 @@ app.include_router(mobile.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(album.router, prefix="/api")
 app.include_router(reviews.router, prefix="/api")
-from routers import payments, features, shop
+from routers import payments, features, shop, benefits
 app.include_router(payments.router, prefix="/api")
 app.include_router(realtime_router, prefix="/api")
 app.include_router(features.router, prefix="/api")
 app.include_router(shop.router, prefix="/api")
+app.include_router(benefits.router, prefix="/api")
 
 
 @app.get("/api/health")

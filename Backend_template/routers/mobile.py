@@ -22,6 +22,14 @@ from security import current_user
 
 router = APIRouter(prefix="/mobile", tags=["用户端APP"])
 
+# 寄件服务分类显示名（与首页宫格一致）
+SERVICES = {
+    "express": "寄快递", "logistics": "发物流", "errand": "跑腿",
+    "intl": "国际寄递", "coldchain": "冷链服务", "fresh": "生鲜寄",
+    "bulk": "批量寄", "locker": "快递柜寄", "station": "服务点自寄",
+    "cod": "代收货款", "return": "网购退货",
+}
+
 # 商城订单对外展示的联系电话（演示统一号码，后台可在 .env 覆盖）
 CONTACT_PHONE = "18135723304"
 # 商城发货仓：详情页与地图发货地展示，前端按此地址调高德 Geocoder 取真实坐标
@@ -523,7 +531,8 @@ def send_parcel(payload: dict, user: User = Depends(current_user), db: Session =
         dest_lng=coord("dest_lng"), dest_lat=coord("dest_lat"),
         goods=goods,
         weight_kg=weight,
-        remark="用户端寄件",
+        service_type=str(payload.get("service_type") or "express")[:30],
+        remark="用户端寄件 · " + SERVICES.get(str(payload.get("service_type") or "express"), "寄快递"),
     )
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
             "message": "寄件下单成功，等待网点揽收"}
@@ -612,6 +621,17 @@ def _record_ali_paid(db: Session, order_no: str, params: dict):
         from routers.features import record_point_paid
         if record_point_paid(db, order_no, params):
             print(f"[alipay] 积分订单{order_no}已到账")
+        return
+    # 余额充值（RCH）/ 券包抢购（RCP）：验签后幂等到账
+    if order_no.startswith("RCH"):
+        from routers.benefits import record_recharge_paid
+        if record_recharge_paid(db, order_no):
+            print(f"[alipay] 充值订单{order_no}已到账")
+        return
+    if order_no.startswith("RCP"):
+        from routers.benefits import record_coupon_pack_paid
+        if record_coupon_pack_paid(db, order_no):
+            print(f"[alipay] 券包订单{order_no}已到账")
         return
     order = db.scalar(select(Order).where(Order.order_no == order_no))
     if not order:
@@ -721,6 +741,10 @@ def alipay_return(request: Request, db: Session = Depends(get_db)):
     if out_no.startswith("PTS"):
         # 积分购买：回跳积分页，前端据此查到账状态
         return RedirectResponse(f"/app/#/points?ali_return={status}&no={out_no}")
+    if out_no.startswith("RCH"):
+        return RedirectResponse(f"/app/#/member?ali_return={status}&no={out_no}")
+    if out_no.startswith("RCP"):
+        return RedirectResponse(f"/app/#/benefits?ali_return={status}&no={out_no}")
     order = db.scalar(select(Order).where(Order.order_no == out_no))
     if order:
         return RedirectResponse(f"/app/#/mall?ali_return={status}&oid={order.id}")

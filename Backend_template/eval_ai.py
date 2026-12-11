@@ -32,6 +32,9 @@ def prepare_db():
             ("orders", "pickup_code", "VARCHAR(20)"),
             ("products", "sales", "INT DEFAULT 0"),
             ("reviews", "images", "TEXT"),
+            ("users", "balance", "DECIMAL(10,2) DEFAULT 0"),
+            ("orders", "service_type", "VARCHAR(30) DEFAULT 'express'"),
+            ("coupons", "source", "VARCHAR(20) DEFAULT 'redeem'"),
         ]:
             if table in insp.get_table_names():
                 cols = {c["name"] for c in insp.get_columns(table)}
@@ -335,6 +338,46 @@ def main():
     su = db.scalar(__import__("sqlalchemy").select(User).where(User.username == "wechat_demo_wechat_评测微信用户"))
     if su:
         db.delete(su); db.commit()
+
+    # 领券中心 / 会员 / 充值 / 查件 / 服务分类
+    from routers import benefits
+    from models import CouponTemplate, RechargeOrder, Coupon as _Coupon
+    benefits.ensure_templates(db)
+    tpls = benefits.coupon_templates(db=db, user=eval_user)
+    check("券模板已初始化", len(tpls) >= 4)
+    free = next((t for t in tpls if t["kind"] == "free" and t["available"]), None)
+    check("存在可领免费券", bool(free))
+    if free:
+        got = benefits.claim_coupon(free["id"], db=db, user=eval_user)
+        check("免费领券生成券", bool(got["coupon"]["code"]))
+    # 会员等级与档位
+    mem = benefits.member_home(db=db, user=eval_user)
+    check("会员信息含等级余额", "level" in mem and "balance" in mem)
+    check("充值档位返回3档", len(mem["plans"]) == 3)
+    check("服务分类含寄快递发物流",
+          {s["key"] for s in benefits.service_types()} >= {"express", "logistics"})
+    check("会员等级按积分划分", benefits._level(300)["name"] == "大众会员")
+    # 充值到账：幂等 + 余额/积分
+    ro = RechargeOrder(order_no="RCHEVALTEST", user_id=eval_user.id, amount=50, bonus_points=300)
+    db.add(ro); db.commit()
+    before = float(getattr(db.get(User, eval_user.id), "balance", 0) or 0)
+    check("充值回调首次到账", benefits.record_recharge_paid(db, "RCHEVALTEST") is True)
+    mid = float(getattr(db.get(User, eval_user.id), "balance", 0) or 0)
+    check("充值回调幂等", benefits.record_recharge_paid(db, "RCHEVALTEST") is False)
+    check("充值余额增加50", round(mid - before, 2) == 50.0, str(mid - before))
+    db.delete(ro); db.commit()
+    # 按单号查件：造一单带服务类型
+    svc_order = Order(order_no="WDTRACKTEST", sender_name="a", sender_phone="10086", sender_address="杭州",
+                      receiver_name="b", receiver_phone="13800138000", receiver_address="上海",
+                      goods="冷链测试", service_type="coldchain")
+    db.add(svc_order); db.commit()
+    tr = benefits.track_by_no("WDTRACKTEST", db=db)
+    check("按单号查件返回服务分类", tr["service"] == "冷链服务")
+    db.delete(svc_order); db.commit()
+    # 清理券模板领取产生的券（保留模板供下次评测复用）
+    db.query(_Coupon).filter(_Coupon.user_id == eval_user.id,
+                             _Coupon.source.like("template:%")).delete()
+    db.commit()
 
     # 清理本组测试数据
     db.query(__import__("models").Notification).filter(__import__("models").Notification.user_id == eval_user.id,

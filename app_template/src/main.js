@@ -19,6 +19,9 @@ import Points from './pages/Points.vue'
 import Cart from './pages/Cart.vue'
 import AddressBook from './pages/AddressBook.vue'
 import AfterSale from './pages/AfterSale.vue'
+import Benefits from './pages/Benefits.vue'
+import Track from './pages/Track.vue'
+import Member from './pages/Member.vue'
 import './style.css'
 
 const router = createRouter({
@@ -43,6 +46,9 @@ const router = createRouter({
     { path: '/cart', component: Cart },
     { path: '/address-book', component: AddressBook },
     { path: '/after-sale', component: AfterSale },
+    { path: '/benefits', component: Benefits },
+    { path: '/track', component: Track },
+    { path: '/member', component: Member },
   ],
 })
 

@@ -41,18 +41,17 @@ onUnmounted(() => {
 })
 // 7 项合并为 5 项：消息(含AI助手)、网点(含商城)。组内子页用顶部切换条跳转，路由保持不变。
 const tabs = [
-  { path: '/', ico: '📦', label: '快递', match: ['/'] },
-  { path: '/chat', ico: '💬', label: '消息', match: ['/chat', '/ai'], badge: true },
-  { path: '/analytics', ico: '◔', label: '分析', match: ['/analytics'] },
-  { path: '/branches', ico: '🏪', label: '网点', match: ['/branches', '/location'] },
-  { path: '/me', ico: '👤', label: '我的', match: ['/me'] },
+  { path: '/', ico: '📦', label: '寄快递', match: ['/', '/order', '/my-orders'] },
+  { path: '/track', ico: '🔍', label: '查快递', match: ['/track'] },
+  { path: '/benefits', ico: '🎟️', label: '超值福利', match: ['/benefits', '/points', '/member'] },
+  { path: '/branches', ico: '🏪', label: '生活服务', match: ['/branches', '/location', '/mall', '/cart', '/address-book', '/after-sale', '/analytics'] },
+  { path: '/me', ico: '👤', label: '我的', match: ['/me', '/chat', '/ai'], badge: true },
 ]
 function isOn(t) {
-  // 商城 /mall 归入"网点"tab；其余用 match 前缀判断
-  if (t.path === '/branches') return route.path.startsWith('/mall') || t.match.some(p => route.path.startsWith(p))
-  return t.path === '/' ? route.path === '/' : t.match.some(p => route.path.startsWith(p))
+  if (t.path === '/') return route.path === '/' || t.match.slice(1).some(p => route.path.startsWith(p))
+  return t.match.some(p => route.path.startsWith(p))
 }
-const showTab = computed(() => !['/login', '/order'].some(p => route.path.startsWith(p)))
+const showTab = computed(() => route.path !== '/login' && !route.path.startsWith('/order/'))
 </script>
 
 <template>

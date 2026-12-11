@@ -23,6 +23,7 @@ class User(Base):
     bound_wechat: Mapped[str] = mapped_column(String(80), default="")      # 绑定微信昵称
     bound_qq: Mapped[str] = mapped_column(String(80), default="")          # 绑定 QQ 昵称
     points: Mapped[int] = mapped_column(Integer, default=0)                # 会员积分（下单/评价获得）
+    balance: Mapped[float] = mapped_column(Numeric(10, 2), default=0)      # 账户余额（充值到账，元）
 
 
 class Branch(Base):
@@ -86,6 +87,7 @@ class Order(Base):
     coupon_discount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)  # 券抵扣金额（下单时锁定）
     settlement_status: Mapped[str] = mapped_column(String(20), default="unsettled")  # 担保结算：unsettled/settled/refunded
     pickup_code: Mapped[str] = mapped_column(String(20), default="")  # 驿站/快递柜取件码
+    service_type: Mapped[str] = mapped_column(String(30), default="express")  # 寄件服务：express/logistics/errand/intl/coldchain/fresh/bulk/locker/station/cod
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -349,10 +351,42 @@ class Coupon(Base):
     user_id: Mapped[int] = mapped_column(Integer, index=True)
     amount: Mapped[float] = mapped_column(Numeric(10, 2))       # 抵扣金额（元）
     cost_points: Mapped[int] = mapped_column(Integer, default=0)  # 兑换花费积分
+    source: Mapped[str] = mapped_column(String(20), default="redeem")  # redeem/claim/bonus/pack
     status: Mapped[str] = mapped_column(String(20), default="unused", index=True)  # unused/used
     order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 核销关联订单
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CouponTemplate(Base):
+    """领券中心券模板：免费领 / 积分兑 / 现金抢购，领取后生成 Coupon。"""
+    __tablename__ = "coupon_templates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(80), default="")
+    desc: Mapped[str] = mapped_column(String(120), default="")
+    amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)       # 抵扣金额
+    kind: Mapped[str] = mapped_column(String(20), default="free")  # free/points/cash
+    cost_points: Mapped[int] = mapped_column(Integer, default=0)   # kind=points 时花费积分
+    price: Mapped[float] = mapped_column(Numeric(10, 2), default=0)  # kind=cash 时售价
+    total: Mapped[int] = mapped_column(Integer, default=0)         # 0=不限量
+    claimed: Mapped[int] = mapped_column(Integer, default=0)
+    per_user: Mapped[int] = mapped_column(Integer, default=1)      # 每人限领
+    enabled: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class RechargeOrder(Base):
+    """余额充值订单：支付宝沙箱收银台，验签回调后幂等到账并返积分/券。"""
+    __tablename__ = "recharge_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_no: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    amount: Mapped[float] = mapped_column(Numeric(10, 2), default=0)
+    bonus_points: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/paid
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
 
 
 class ErrorLog(Base):
