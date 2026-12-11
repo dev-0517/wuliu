@@ -469,7 +469,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 
 <style scoped>
 .chat { min-height: 100vh; background: #f3f5f9; padding-bottom: 60px; }
-.wrap { max-width: 560px; margin: 0 auto; }
+.wrap { max-width: 480px; margin: 0 auto; }
 .hd { background: linear-gradient(135deg,#1e5fbf,#0e3f8c); color: #fff; padding: 24px 18px 20px; }
 .hd h1 { margin: 0; font-size: 22px; }
 .hd p { margin: 6px 0 0; font-size: 13px; opacity: .85; }
@@ -498,7 +498,7 @@ onUnmounted(() => { clearInterval(timer); closeScanner() })
 .req-no { background: #f3f4f6; color: #6b7280; border: none; border-radius: 14px; padding: 5px 12px; font-size: 12px; }
 .sheet h3 { margin: 0 0 8px; font-size: 16px; }
 .empty { text-align: center; color: #9aa5b1; padding: 40px 20px; font-size: 14px; }
-.room { display: flex; flex-direction: column; height: 100vh; padding-bottom: 60px; }
+.room { display: flex; flex-direction: column; max-width: 480px; margin: 0 auto; height: 100vh; padding-bottom: 60px; background: #f3f5f9; }
 .room-hd { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: #0e3f8c; color: #fff; }
 .room-hd .back { background: none; border: none; color: #fff; font-size: 16px; padding: 0; }
 .ai-tag { background: #7c3aed; font-size: 11px; padding: 1px 6px; border-radius: 4px; }
