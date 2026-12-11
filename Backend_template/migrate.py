@@ -33,6 +33,9 @@ NEW_COLUMNS = {
         "review_source": "VARCHAR(20) DEFAULT 'manual'",
         "review_note": "VARCHAR(200)",
     },
+    "ai_knowledge": {
+        "embedding": "TEXT",
+    },
 }
 
 

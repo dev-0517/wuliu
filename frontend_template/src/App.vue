@@ -18,7 +18,8 @@ const themes = {
   branches: ['#059669', '#d8f2e5', '#f5fbf8'],
   products: ['#c2800b', '#fbf0d9', '#fffcf5'],
   location: ['#0284c7', '#d9effb', '#f5fbff'],
-  users: ['#7c3aed', '#ece7fd', '#faf8ff']
+  users: ['#7c3aed', '#ece7fd', '#faf8ff'],
+  'ai-manage': ['#6366f1', '#eef2ff', '#f8f9ff']
 }
 const theme = computed(() => {
   const key = String(route.name || '').replace(/-(new|detail)$/, '')
@@ -43,7 +44,8 @@ const items = {
   branches: { name: 'branches', label: '网点管理', path: '/branches', icon: '⌂' },
   products: { name: 'products', label: '商品管理', path: '/products', icon: '◈' },
   location: { name: 'location', label: '定位系统', path: '/location', icon: '◎' },
-  users: { name: 'users', label: '用户管理', path: '/users', icon: '♙' }
+  users: { name: 'users', label: '用户管理', path: '/users', icon: '♙' },
+  aiManage: { name: 'ai-manage', label: 'AI 管理', short: 'AI', path: '/ai-manage', icon: '✦' }
 }
 
 // 侧栏菜单：三个两两合并的分组 + 三个独立入口
@@ -54,7 +56,8 @@ const menus = [
   { label: '司机车辆', icon: '☻', children: [items.drivers, items.vehicles] },
   { label: '商品支付', icon: '◈', children: [items.products, items.payments] },
   { label: '网点定位', icon: '⌂', children: [items.branches, items.location] },
-  items.users
+  items.users,
+  items.aiManage
 ]
 
 const openGroups = ref({})

@@ -113,7 +113,7 @@ function now() {
 }
 
 // 流式请求：逐块接收 delta，打字机效果；失败自动降级到普通接口
-async function askStream(question, history, onDelta) {
+async function askStream(question, history, onDelta, onTool) {
   const token = localStorage.getItem('app_token') || ''
   const resp = await fetch('/api/ai/ask/stream', {
     method: 'POST',
@@ -136,6 +136,7 @@ async function askStream(question, history, onDelta) {
       let d
       try { d = JSON.parse(line.trim().slice(5).trim()) } catch { continue }
       if (d.error) throw new Error(d.error)
+      if (d.tool) onTool?.(d.tool)
       if (d.delta) onDelta(d.delta)
     }
   }
@@ -153,13 +154,16 @@ async function ask(q) {
   const history = messages.value.slice(-7, -1).map((m) => ({
     role: m.role === 'ai' ? 'assistant' : 'user', content: m.content,
   }))
-  const aiMsg = { role: 'ai', content: '', time: now(), tools: [] }
+  const aiMsg = { role: 'ai', content: '', time: now(), tools: [], tool: '' }
   messages.value.push(aiMsg)
   let full = ''
   try {
     await askStream(question, history, (delta) => {
       full += delta
       aiMsg.content = full
+      scrollBottom()
+    }, (t) => {
+      aiMsg.tool = t
       scrollBottom()
     })
     if (!full) throw new Error('流式返回为空')
@@ -178,6 +182,7 @@ async function ask(q) {
     streaming.value = false
     loading.value = false
     await scrollBottom()
+    speak(full)  // 语音播报回答
     // 云端留痕：拿会话 id 供下次续聊
     try {
       const r = await api.post('/ai/history', { question, answer: full, session_id: sessionId.value })
@@ -204,6 +209,37 @@ async function sendFeedback(m, rating) {
   m.feedback = rating
   try { await api.post('/ai/feedback', null, { params: { message_id: m.id, rating } }) } catch { /* ignore */ }
 }
+
+// 语音输入：Web Speech API，不支持时静默降级为手动输入
+const listening = ref(false)
+const voiceOn = ref(true)   // 回答自动播报开关
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition
+let recog = null
+if (SpeechRec) {
+  recog = new SpeechRec()
+  recog.lang = 'zh-CN'
+  recog.interimResults = false
+  recog.onresult = (e) => {
+    const text = e.results[0][0].transcript
+    input.value = text
+    ask(text)
+  }
+  recog.onend = () => { listening.value = false }
+  recog.onerror = () => { listening.value = false }
+}
+function toggleListen() {
+  if (!recog) return
+  if (listening.value) { recog.stop(); return }
+  try { recog.start(); listening.value = true } catch { listening.value = false }
+}
+function speak(text) {
+  if (!voiceOn.value || !window.speechSynthesis || !text) return
+  window.speechSynthesis.cancel()
+  const u = new SpeechSynthesisUtterance(text.replace(/[#*|>`]/g, '').slice(0, 500))
+  u.lang = 'zh-CN'
+  u.rate = 1
+  window.speechSynthesis.speak(u)
+}
 </script>
 
 <template>
@@ -214,6 +250,8 @@ async function sendFeedback(m, rating) {
         <h1>智运小助手</h1>
         <p>实时查快递 · 懂业务知识 · 边说边答</p>
       </div>
+      <button class="voice-toggle" :class="{ on: voiceOn }" @click="voiceOn = !voiceOn"
+              :title="voiceOn ? '语音播报已开' : '语音播报已关'">{{ voiceOn ? '🔊' : '🔇' }}</button>
     </header>
 
     <div ref="listEl" class="chat-list">
@@ -232,7 +270,8 @@ async function sendFeedback(m, rating) {
         <div class="avatar" :class="m.role">{{ m.role === 'ai' ? '✦' : '我' }}</div>
         <div class="bubble-wrap">
           <div class="bubble" :class="m.role">
-            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming ? '…' : ''))"></div>
+            <div v-if="m.role === 'ai' && m.tool && !m.content" class="tool-hint">⚙ {{ m.tool }}</div>
+            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming && !m.tool ? '…' : ''))"></div>
             <template v-else>{{ m.content }}</template>
           </div>
           <div v-if="m.role === 'ai' && !streaming && m.content" class="fb">
@@ -250,6 +289,8 @@ async function sendFeedback(m, rating) {
     </div>
 
     <div class="chat-input">
+      <button v-if="SpeechRec" class="mic" :class="{ on: listening }" @click="toggleListen()"
+              :title="listening ? '点击停止' : '点击说话'">{{ listening ? '⏹' : '🎤' }}</button>
       <input v-model="input" placeholder="输入你的问题…" @keyup.enter="ask()" />
       <button :disabled="loading || !input.trim()" @click="ask()">发送</button>
     </div>
@@ -281,6 +322,11 @@ async function sendFeedback(m, rating) {
 }
 .hero h1 { font-size: 16px; margin: 0 0 3px; }
 .hero p { font-size: 11px; margin: 0; opacity: .88; }
+.voice-toggle {
+  flex-shrink: 0; width: 34px; height: 34px; border: none; border-radius: 10px;
+  background: rgba(255,255,255,.18); font-size: 16px; cursor: pointer;
+}
+.voice-toggle.on { background: rgba(255,255,255,.32); }
 
 .chat-list {
   flex: 1; min-height: 0; overflow-y: auto;
@@ -321,6 +367,7 @@ async function sendFeedback(m, rating) {
 }
 .bubble.ai { background: #f5f6fa; border: 1px solid #e8ecf3; border-bottom-left-radius: 4px; }
 .bubble.user { background: #4f46e5; color: #fff; border-bottom-right-radius: 4px; }
+.tool-hint { font-size: 12px; color: #4f46e5; padding: 2px 0; }
 .time { font-size: 10px; color: #9ca3af; flex-shrink: 0; }
 .bubble.typing { display: flex; gap: 5px; padding: 13px 15px; }
 .bubble.typing span { width: 6px; height: 6px; border-radius: 50%; background: #a5b4fc; animation: blink 1.2s infinite; }
@@ -339,6 +386,11 @@ async function sendFeedback(m, rating) {
 .md :deep(tr:first-child td) { background: #eef2ff; font-weight: 600; }
 
 .chat-input { display: flex; gap: 8px; margin: 10px 12px 0; }
+.chat-input .mic {
+  width: 44px; height: 44px; flex-shrink: 0; border: 1px solid #dbe2ec; border-radius: 10px;
+  background: #fff; font-size: 18px; cursor: pointer;
+}
+.chat-input .mic.on { background: #fee2e2; border-color: #f87171; }
 .chat-input input {
   flex: 1; min-width: 0; height: 44px; border: 1px solid #dbe2ec; border-radius: 10px;
   padding: 0 14px; font-size: 16px; outline: none; background: #fff;

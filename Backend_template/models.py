@@ -236,6 +236,7 @@ class AiKnowledge(Base):
     answer: Mapped[str] = mapped_column(Text, default="")
     keywords: Mapped[str] = mapped_column(String(300), default="")  # 逗号分隔，辅助检索
     enabled: Mapped[int] = mapped_column(Integer, default=1)
+    embedding: Mapped[str] = mapped_column(Text, default="")  # 向量 JSON 数组，供语义检索
 
 
 class AiFeedback(Base):
@@ -246,4 +247,20 @@ class AiFeedback(Base):
     user_id: Mapped[int] = mapped_column(index=True)
     message_id: Mapped[int] = mapped_column(index=True)
     rating: Mapped[str] = mapped_column(String(10), default="up")  # up / down
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AiAudit(Base):
+    """AI 操作审计：记录每次问答的用户、意图、工具、耗时、token，便于追溯与统计。"""
+    __tablename__ = "ai_audit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(index=True, default=0)
+    username: Mapped[str] = mapped_column(String(50), default="")
+    intent: Mapped[str] = mapped_column(String(20), default="general")
+    question: Mapped[str] = mapped_column(Text, default="")
+    tools: Mapped[str] = mapped_column(Text, default="")  # JSON 数组：工具名
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    tokens: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str] = mapped_column(String(50), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

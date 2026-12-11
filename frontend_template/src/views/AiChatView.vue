@@ -89,7 +89,7 @@ function now() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-async function askStream(question, history, onDelta) {
+async function askStream(question, history, onDelta, onTool) {
   const token = localStorage.getItem('token') || ''
   const resp = await fetch('/api/ai/ask/stream', {
     method: 'POST',
@@ -112,6 +112,7 @@ async function askStream(question, history, onDelta) {
       let d
       try { d = JSON.parse(line.trim().slice(5).trim()) } catch { continue }
       if (d.error) throw new Error(d.error)
+      if (d.tool) onTool?.(d.tool)
       if (d.delta) onDelta(d.delta)
     }
   }
@@ -129,13 +130,16 @@ async function ask(q) {
   const history = messages.value.slice(-7, -1).map((m) => ({
     role: m.role === 'ai' ? 'assistant' : 'user', content: m.content,
   }))
-  const aiMsg = { role: 'ai', content: '', time: now() }
+  const aiMsg = { role: 'ai', content: '', time: now(), tool: '' }
   messages.value.push(aiMsg)
   let full = ''
   try {
     await askStream(question, history, (delta) => {
       full += delta
       aiMsg.content = full
+      scrollBottom()
+    }, (t) => {
+      aiMsg.tool = t
       scrollBottom()
     })
     if (!full) throw new Error('流式返回为空')
@@ -198,7 +202,8 @@ async function sendFeedback(m, rating) {
         </div>
         <div class="bubble-wrap">
           <div class="bubble" :class="m.role">
-            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming ? '…' : ''))"></div>
+            <div v-if="m.role === 'ai' && m.tool && !m.content" class="tool-hint">⚙ {{ m.tool }}</div>
+            <div v-if="m.role === 'ai'" class="md" v-html="renderMd(m.content || (streaming && !m.tool ? '…' : ''))"></div>
             <template v-else>{{ m.content }}</template>
           </div>
           <div v-if="m.role === 'ai' && !streaming && m.content" class="fb">
@@ -271,6 +276,7 @@ async function sendFeedback(m, rating) {
 .bubble { width: 100%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.7; word-break: break-word; }
 .bubble.ai { background: #f4f5fa; border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .bubble.user { background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
+.tool-hint { font-size: 12px; color: #6366f1; padding: 2px 0; }
 .time { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 
 .bubble.typing { display: flex; gap: 5px; padding: 14px 16px; }
