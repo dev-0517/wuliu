@@ -70,9 +70,9 @@ function geocodeOnce(text, city) {
   })
 }
 
-function poiOnce(text, city) {
+function poiOnce(text, city, citylimit = true) {
   return new Promise(resolve => {
-    new window.AMap.PlaceSearch({ city: city || '', pageSize: 5, extensions: 'base' })
+    new window.AMap.PlaceSearch({ city: city || '', citylimit, pageSize: 5, extensions: 'base' })
       .search(text, (status, res) => {
         const p = status === 'complete' && res.poiList?.pois?.[0]
         resolve(p?.location ? { lng: p.location.lng, lat: p.location.lat, address: p.address || p.name, name: p.name } : null)
@@ -88,6 +88,9 @@ function addressVariants(q, city) {
   const afterDistrict = q.replace(/^.*?[区县]/, '')
   if (afterDistrict && afterDistrict !== q) list.push(afterDistrict)
   if (q.length > 6) list.push(q.slice(-6))
+  // 容错：“河北科技大学 / 学院”等后缀写错时用短词再搜
+  list.push(q.replace(/(大学|学院)$/, ''))
+  if (afterDistrict.length > 4) list.push(afterDistrict.slice(0, 4))
   return [...new Set(list.filter(Boolean))]
 }
 
@@ -107,10 +110,15 @@ async function searchAddress() {
   const full = await geocodeOnce(q, city)
   if (full) { applyFound(full, '地址解析'); return }
 
-  // 再用 POI 搜索：河北科技大学、园区、车站这类名称定位更精确
+  // 再用 POI 搜索：学校、园区、车站这类名称定位更精确
   for (const v of variants) {
     const found = await poiOnce(v, city)
     if (found) { applyFound(found, `地点搜索：${found.name || v}`); return }
+  }
+  // 城市写错或名称有误时，放开城市限制再搜一次
+  for (const v of variants) {
+    const found = await poiOnce(v, '', false)
+    if (found) { applyFound(found, `地点搜索（不限城市）：${found.name || v}`); return }
   }
   // 最后用缩短后的地址再试地理编码
   for (const v of variants.slice(1)) {
