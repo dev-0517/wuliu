@@ -1,9 +1,11 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '../api'
 
+const route = useRoute()
 const labels = { pending: '待揽收', picked: '已揽收', transit: '运输中', delivered: '已签收', exception: '异常', cancelled: '已取消' }
-const status = ref('')
+const status = ref(route.query.status || '')
 const keyword = ref('')
 const page = ref(1)
 const size = 15
@@ -39,6 +41,15 @@ watch(status, () => {
   load()
 })
 watch(page, load)
+watch(() => route.query.status, v => { status.value = v || '' })
+
+async function pickup(o) {
+  if (!confirm(`确认揽收运单 ${o.order_no}？`)) return
+  try {
+    await api.post(`/orders/${o.id}/status`, { status: 'picked', location: '揽收网点', note: '后台一键揽收' })
+    load()
+  } catch (e) { error.value = e.message }
+}
 
 const pages = () => Math.max(1, Math.ceil(total.value / size))
 onMounted(load)
@@ -73,7 +84,8 @@ onMounted(load)
         <div class="card-row"><span class="k">货物</span><span>{{ o.goods }} · {{ o.weight_kg }} kg</span></div>
         <div class="card-foot">
           <span class="card-sub">{{ o.created_at?.replace('T', ' ').slice(0, 16) }}</span>
-          <span class="card-sub">查看详情 ›</span>
+          <button v-if="o.status === 'pending'" class="pickup-btn" @click.stop="pickup(o)">一键揽收</button>
+          <span v-else class="card-sub">查看详情 ›</span>
         </div>
       </div>
     </div>
@@ -86,3 +98,8 @@ onMounted(load)
     </div>
   </div>
 </template>
+
+<style scoped>
+.pickup-btn { border: 1px solid var(--primary); color: var(--primary); background: #eff6ff; border-radius: 6px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.pickup-btn:hover { background: #dbeafe; }
+</style>

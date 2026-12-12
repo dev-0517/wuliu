@@ -213,8 +213,8 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
       <!-- 第三行：待办公告 + 运单总览 + 车辆排行 + 司机排行 -->
       <div class="panel">
         <div class="panel-head"><h3>待办 / 公告</h3></div>
-        <div class="todo-row"><span class="todo-dot" style="background:#f59e0b"></span>待揽收运单 {{ stats.by_status.pending || 0 }} 单待处理</div>
-        <div class="todo-row"><span class="todo-dot" style="background:#ef4444"></span>异常运单 {{ stats.by_status.exception || 0 }} 单需跟进</div>
+        <router-link to="/orders?status=pending" class="todo-row"><span class="todo-dot" style="background:#f59e0b"></span>待揽收运单 {{ stats.by_status.pending || 0 }} 单待处理 <span class="todo-go">去处理 ›</span></router-link>
+        <router-link to="/orders?status=exception" class="todo-row"><span class="todo-dot" style="background:#ef4444"></span>异常运单 {{ stats.by_status.exception || 0 }} 单需跟进 <span class="todo-go">去处理 ›</span></router-link>
         <div class="todo-row"><span class="todo-dot" style="background:#3b82f6"></span>系统正常运行，每月 1 日生成月报</div>
       </div>
 
@@ -361,8 +361,10 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
 .cal-day { font-size: 11px; line-height: 1; }
 .cal-dot { width: 6px; height: 6px; border-radius: 50%; }
 
-.todo-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.todo-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 0; border-bottom: 1px dashed var(--line); color: inherit; text-decoration: none; }
+a.todo-row:hover { color: var(--primary); }
 .todo-row:last-child { border-bottom: none; }
+.todo-go { margin-left: auto; font-size: 12px; color: var(--primary); }
 .todo-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 
 .vehicle-donut-wrap { display: flex; align-items: center; gap: 12px; }
