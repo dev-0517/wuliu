@@ -106,34 +106,43 @@ async function socialLogin(provider) {
 </template>
 
 <style scoped>
+/* 外层：桌面居中浅色背景，手机铺满 */
 .login-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: linear-gradient(135deg, #e8eefc 0%, #dbe7ff 100%);
-  display: flex; align-items: center; justify-content: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 24px;
 }
+
+/* 模拟手机屏幕：始终窄屏，桌面居中显示 */
 .login-card {
-  width: min(960px, 100%);
-  min-height: 540px;
+  width: min(480px, 100%);
+  height: min(880px, calc(100vh - 48px));
+  height: min(880px, calc(100dvh - 48px));
   background: #fff;
-  border-radius: 20px;
+  border-radius: 26px;
   overflow: hidden;
   display: flex;
-  box-shadow: 0 18px 50px rgba(30, 58, 138, .14);
+  flex-direction: column;
+  box-shadow: 0 18px 50px rgba(30, 58, 138, .18);
 }
 
-/* 左侧宣传图：深蓝蒙版，文字压在图上 */
+/* 上半屏：宣传图 */
 .showcase {
   position: relative;
-  flex: 1 1 50%;
-  min-height: 540px;
+  flex: 0 0 34%;
+  min-height: 225px;
   background: #16264a url('/app/login.jpg') center / cover no-repeat;
-  display: flex; align-items: flex-end;
-  padding: 40px;
+  display: flex;
+  align-items: flex-end;
+  padding: 28px 24px 46px;
 }
 .showcase::before {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(160deg, rgba(21, 45, 96, .10) 0%, rgba(15, 30, 66, .72) 60%, rgba(12, 24, 54, .88) 100%);
+  background: linear-gradient(180deg, rgba(11, 26, 56, .30) 0%, rgba(11, 26, 56, .58) 62%, rgba(11, 26, 56, .90) 100%);
 }
 .showcase-inner { position: relative; color: #fff; }
 .tag {
@@ -141,40 +150,49 @@ async function socialLogin(provider) {
   background: rgba(255, 255, 255, .16); border: 1px solid rgba(255, 255, 255, .35);
   font-size: 12px; letter-spacing: 1px;
 }
-.showcase h1 { font-size: 32px; line-height: 1.35; margin: 18px 0 12px; font-weight: 600; letter-spacing: 1px; }
-.showcase p { font-size: 13px; line-height: 1.9; color: rgba(255, 255, 255, .82); }
+.showcase h1 { font-size: 25px; line-height: 1.35; margin: 14px 0 8px; font-weight: 600; letter-spacing: 1px; }
+.showcase p { font-size: 12px; line-height: 1.8; color: rgba(255, 255, 255, .84); }
 
-/* 右侧表单 */
-.form-side { flex: 1 1 50%; display: flex; align-items: center; justify-content: center; padding: 40px 56px; }
-.form-wrap { width: 100%; max-width: 340px; }
-.form-wrap h2 { text-align: center; font-size: 24px; letter-spacing: 2px; color: #1f2937; }
-.intro { text-align: center; font-size: 12px; color: #94a3b8; margin: 8px 0 30px; }
-.field-block { margin-bottom: 18px; }
-.field-label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 8px; }
+/* 下半屏：上滑卡片式表单 */
+.form-side {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: -24px;
+  padding: 40px 24px calc(28px + env(safe-area-inset-bottom));
+  background: #fff;
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 -8px 24px rgba(15, 35, 70, .12);
+}
+.form-wrap { width: 100%; }
+.form-wrap h2 { text-align: center; font-size: 20px; letter-spacing: 1px; color: #1f2937; }
+.intro { text-align: center; font-size: 12px; color: #94a3b8; margin: 6px 0 22px; }
+.field-block { margin-bottom: 16px; }
+.field-label { display: block; font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 6px; }
 .field-input {
-  height: 44px; border-radius: 8px; border: 1px solid #dbe2ec;
-  padding: 0 14px; background: #fbfcfe; font-size: 14px;
+  height: 48px; border-radius: 10px; border: 1px solid #dbe2ec;
+  padding: 0 14px; background: #fbfcfe; font-size: 16px;
 }
 .field-input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px #eaf1ff; background: #fff; }
-.code-row { display: flex; gap: 10px; }
+.code-row { display: flex; gap: 8px; }
 .code-row .field-input { flex: 1; min-width: 0; }
 .sms {
-  width: 112px; height: 44px; border-radius: 8px;
+  width: 108px; height: 48px; border-radius: 10px;
   background: #eff6ff; border: 1px solid #dbeafe; color: #2563eb; font-size: 13px; flex-shrink: 0;
 }
 .sms:hover { background: #e0edff; }
 .sms:disabled { opacity: .55; }
 .hint { font-size: 12px; color: #059669; background: #ecfdf5; border-radius: 8px; padding: 8px 10px; margin: -4px 0 12px; }
 .primary {
-  width: 100%; height: 46px; border-radius: 8px;
-  background: #2563eb; color: #fff; font-size: 15px; letter-spacing: 2px;
+  width: 100%; height: 48px; border-radius: 10px;
+  background: #2563eb; color: #fff; font-size: 16px; letter-spacing: 2px;
   box-shadow: 0 6px 16px rgba(37, 99, 235, .22);
 }
 .primary:hover { background: #1d4ed8; }
 .primary:disabled { opacity: .55; }
-.signup { text-align: center; font-size: 12px; color: #64748b; margin-top: 14px; }
-.scan-hint { margin-top: 22px; padding: 11px 12px; background: #f1f5ff; border-radius: 9px; text-align: center; font-size: 12px; color: #64748b; line-height: 1.6; }
-.divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 14px; color: #94a3b8; font-size: 12px; }
+.signup { text-align: center; font-size: 12px; color: #64748b; margin-top: 12px; }
+.scan-hint { margin-top: 16px; padding: 11px 12px; background: #f1f5ff; border-radius: 9px; text-align: center; font-size: 12px; color: #64748b; line-height: 1.6; }
+.divider { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; color: #94a3b8; font-size: 12px; }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e2e8f0; }
 .social-row { display: flex; gap: 10px; }
 .social { flex: 1; height: 42px; border-radius: 9px; font-size: 13px; color: #fff; }
@@ -182,55 +200,11 @@ async function socialLogin(provider) {
 .social.qq { background: #12b7f5; }
 .social:disabled { opacity: .55; }
 
-/* ---------- 手机端：上半屏图片 + 下方上滑式表单卡片 ---------- */
-@media (max-width: 760px) {
-  .login-page {
-    display: block;
-    padding: 0;
-    background: #0f2347;
-    min-height: 100vh;
-    min-height: 100dvh;
-  }
-  .login-card {
-    display: block;
-    width: 100%;
-    min-height: 100vh;
-    min-height: 100dvh;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-  }
-  .showcase {
-    height: 38vh;
-    min-height: 260px;
-    padding: 28px 22px 60px;
-    border-radius: 0 0 24px 24px;
-  }
-  .showcase::before {
-    background: linear-gradient(180deg, rgba(11, 26, 56, .30) 0%, rgba(11, 26, 56, .55) 62%, rgba(11, 26, 56, .88) 100%);
-  }
-  .showcase h1 { font-size: 24px; margin: 12px 0 8px; }
-  .showcase p { font-size: 12px; line-height: 1.7; }
-
-  .form-side {
-    display: block;
-    margin-top: -32px;
-    min-height: calc(100vh - 38vh + 32px);
-    padding: 46px 20px calc(30px + env(safe-area-inset-bottom));
-    background: #fff;
-    border-radius: 24px 24px 0 0;
-    box-shadow: 0 -8px 24px rgba(15, 35, 70, .12);
-  }
-  .form-wrap { max-width: none; }
-  .form-wrap h2 { font-size: 20px; letter-spacing: 1px; }
-  .intro { margin: 6px 0 22px; }
-  .field-block { margin-bottom: 16px; }
-  .field-label { font-size: 13px; margin-bottom: 6px; }
-  .field-input { height: 48px; font-size: 16px; border-radius: 10px; }
-  .code-row { gap: 8px; }
-  .sms { width: 108px; height: 48px; font-size: 13px; border-radius: 10px; }
-  .primary { height: 48px; border-radius: 10px; font-size: 16px; }
-  .signup { margin-top: 12px; }
-  .scan-hint { margin-top: 16px; }
+/* 真机窄屏：去掉外层留白与圆角，铺满 */
+@media (max-width: 560px) {
+  .login-page { padding: 0; background: #0f2347; }
+  .login-card { width: 100%; height: 100vh; height: 100dvh; border-radius: 0; box-shadow: none; }
+  .showcase { min-height: 260px; padding: 30px 22px 52px; }
+  .form-side { padding-top: 44px; }
 }
 </style>
