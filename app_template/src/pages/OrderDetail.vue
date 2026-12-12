@@ -88,6 +88,8 @@ async function cancelOrder() {
         </div>
         <div class="meta">
           <div>运单号：{{ order.order_no }}</div>
+          <div v-if="order.carrier">承运商：<b>{{ order.carrier }}</b> · {{ { normal: '普通', urgent: '加急', critical: '特急' }[order.urgency] || '普通' }}{{ order.pickup_type === 'door' ? ' · 上门取件' : '' }}</div>
+          <div v-if="order.dispatch_note" class="muted dispatch-note">派单：{{ order.dispatch_note }}</div>
           <div>货物：{{ order.goods }}（{{ order.weight_kg }}kg）</div>
           <div>寄件：{{ order.sender_address }}</div>
           <div>收件：{{ order.receiver_address }}</div>
@@ -167,6 +169,7 @@ async function cancelOrder() {
 .pickup { margin-top: 10px; padding: 9px 12px; background: #fffbeb; border-radius: 8px; font-size: 14px; color: #b45309; }
 .pickup b { font-size: 18px; letter-spacing: 2px; }
 .settle { margin-top: 6px; font-size: 12px; }
+.dispatch-note { font-size: 12px; margin-top: 2px; }
 .as-btn { display: block; width: 100%; margin-top: 8px; height: 40px; border-radius: 20px; background: #fff1f2; color: #e11d48; font-size: 14px; }
 .map-btn {
   width: 100%; height: 42px; margin-top: 12px; border-radius: 21px;

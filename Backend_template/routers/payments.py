@@ -9,10 +9,65 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
-from models import Driver, Order, Payment, Product, Track, User, Vehicle
+from models import Branch, Driver, Order, Payment, Product, Track, User, Vehicle
 from security import current_user
 
 router = APIRouter(prefix="/payments", tags=["支付审核"])
+
+URGENCY_LABEL = {"normal": "普通", "urgent": "加急", "critical": "特急"}
+
+
+def order_distance_km(order: Order) -> float:
+    """发货地到收货地距离：优先真实经纬度，回退城市表。"""
+    from routers.map import CITY_COORDS, CITY_DISTANCE_KM, _haversine_km, route_of
+    city_from, city_to = route_of(order)
+    if order.origin_lng is not None and order.origin_lat is not None and \
+       order.dest_lng is not None and order.dest_lat is not None:
+        return round(_haversine_km(float(order.origin_lng), float(order.origin_lat),
+                                   float(order.dest_lng), float(order.dest_lat)), 1)
+    return float(CITY_DISTANCE_KM.get(tuple(sorted((city_from, city_to))), 200))
+
+
+def decide_carrier(urgency: str, weight: float, distance_km: float) -> tuple[str, str]:
+    """按紧急程度 + 距离 + 重量选承运商，返回（承运商, 理由）。
+    急件同城小件 → 顺丰保时效；普通/跨城/大件 → 邮政覆盖广成本低。"""
+    label = URGENCY_LABEL.get(urgency, "普通")
+    if urgency in ("urgent", "critical") and distance_km <= 80 and weight <= 20:
+        return "顺丰", f"{label}件 · 同城约{int(distance_km)}km · {weight:g}kg，选顺丰保时效"
+    return "邮政", f"{label}件 · 约{int(distance_km)}km · {weight:g}kg，选邮政覆盖广、成本低"
+
+
+def _driver_coord(db: Session, d: Driver) -> tuple[float, float]:
+    """司机实时位置优先；未上报则用所属网点城市坐标兜底。"""
+    from routers.map import CITY_COORDS
+    if d.lng is not None and d.lat is not None:
+        return float(d.lng), float(d.lat)
+    if d.branch_id:
+        b = db.get(Branch, d.branch_id)
+        if b:
+            return CITY_COORDS.get(b.city, (120.15, 30.28))
+    return list(CITY_COORDS.values())[d.id % len(CITY_COORDS)]
+
+
+def assign_nearest_driver(db: Session, order: Order) -> str:
+    """就近派单：按司机实时/网点位置距发货地排序，选最近的空闲司机。返回派单说明。"""
+    from routers.map import CITY_COORDS, _haversine_km, route_of
+    city_from, _ = route_of(order)
+    base = CITY_COORDS.get(city_from, (120.15, 30.28))
+    olng = float(order.origin_lng) if order.origin_lng is not None else base[0]
+    olat = float(order.origin_lat) if order.origin_lat is not None else base[1]
+    pool = db.scalars(select(Driver).where(Driver.status == "available").with_for_update()).all()
+    if not pool:
+        pool = db.scalars(select(Driver).where(Driver.status != "rest").with_for_update()).all()
+    if not pool:
+        return "暂无空闲司机，等待调度"
+    pool.sort(key=lambda d: _haversine_km(olng, olat, *_driver_coord(db, d)))
+    chosen = pool[0]
+    dist = round(_haversine_km(olng, olat, *_driver_coord(db, chosen)), 1)
+    chosen.status = "driving"
+    order.driver_id = chosen.id
+    pos_source = "实时位置" if (chosen.lng is not None and chosen.lat is not None) else "网点位置"
+    return f"就近派 {chosen.name}（{pos_source}距发货地约 {dist}km）"
 
 
 def _admin(user: User) -> User:
@@ -47,15 +102,19 @@ def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: 
     if not getattr(order, "pickup_code", ""):
         import random
         order.pickup_code = "".join(random.choices("0123456789", k=6))
-    # 自动派单：在所有可接单司机/车辆中随机选择，避免固定派给同一人
+    # 智能派单：按承运商规则 + 司机实时/网点位置就近派单
+    if not getattr(order, "carrier", "") or not getattr(order, "dispatch_note", ""):
+        dist = order_distance_km(order)
+        carrier, reason = decide_carrier(
+            getattr(order, "urgency", "normal") or "normal",
+            float(order.weight_kg or 1), dist)
+        if not getattr(order, "carrier", ""):
+            order.carrier = carrier
+        if not getattr(order, "dispatch_note", ""):
+            order.dispatch_note = reason
     if not order.driver_id:
-        pool = db.scalars(select(Driver).where(Driver.status == "available").with_for_update()).all()
-        if not pool:
-            pool = db.scalars(select(Driver).where(Driver.status != "rest").with_for_update()).all()
-        if pool:
-            driver = random.choice(pool)
-            driver.status = "driving"
-            order.driver_id = driver.id
+        note = assign_nearest_driver(db, order)
+        order.dispatch_note = (getattr(order, "dispatch_note", "") + "；" + note)[:200]
     if not order.vehicle_id:
         pool = db.scalars(select(Vehicle).where(Vehicle.status == "idle").with_for_update()).all()
         if not pool:
@@ -69,7 +128,7 @@ def _approve(db: Session, rec: Payment, order: Order | None, source: str, note: 
                  note="支付已确认，系统自动定位揽件，货物已揽收"))
     db.add(Track(order_id=order.id, status="transit",
                  location=f"{city_from} → {city_to}",
-                 note=f"系统已随机定位车辆开始配送，预计 {eta['eta_time']} 送达（剩余约 {eta['remain_km']} km）"))
+                 note=f"{order.carrier or '邮政'}已接单 · {getattr(order, 'dispatch_note', '')}；预计 {eta['eta_time']} 送达（剩余约 {eta['remain_km']} km）"))
     # 通知用户 + 下单送积分（失败不影响审核主流程）
     try:
         from routers.features import _notice, grant_points

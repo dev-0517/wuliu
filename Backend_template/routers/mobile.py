@@ -522,6 +522,12 @@ def send_parcel(payload: dict, user: User = Depends(current_user), db: Session =
         except (TypeError, ValueError):
             return None
     sender_addr = str(payload.get("sender_address", "")).strip() or "本人寄件（网点自送）"
+    urgency = str(payload.get("urgency") or "normal")[:10]
+    if urgency not in ("normal", "urgent", "critical"):
+        urgency = "normal"
+    pickup_type = str(payload.get("pickup_type") or "station")[:20]
+    if pickup_type not in ("door", "station"):
+        pickup_type = "station"
     order = _create_order(
         db,
         sender_name=user.username,
@@ -536,10 +542,32 @@ def send_parcel(payload: dict, user: User = Depends(current_user), db: Session =
         goods=goods,
         weight_kg=weight,
         service_type=str(payload.get("service_type") or "express")[:30],
+        urgency=urgency,
+        pickup_type=pickup_type,
         remark="用户端寄件 · " + SERVICES.get(str(payload.get("service_type") or "express"), "寄快递"),
     )
+    # 智能派单：算距离 → 定承运商 → 上门取件立即就近派司机
+    from routers.payments import assign_nearest_driver, decide_carrier, order_distance_km
+    dist = order_distance_km(order)
+    carrier, reason = decide_carrier(urgency, weight, dist)
+    order.carrier = carrier
+    note = reason
+    if pickup_type == "door":
+        note += "；上门取件"
+        note += "；" + assign_nearest_driver(db, order)
+        order.status = "picked"
+        db.add(Track(order_id=order.id, status="picked",
+                     location=sender_addr,
+                     note=f"{carrier}已接单，{note}；司机正在上门揽收"))
+    else:
+        note += "；等待网点揽收"
+    order.dispatch_note = note[:200]
+    db.commit()
+    msg = (f"下单成功：{carrier}承运，{note}" if pickup_type == "door"
+           else f"寄件下单成功：{carrier}承运，等待网点揽收")
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
-            "message": "寄件下单成功，等待网点揽收"}
+            "carrier": carrier, "dispatch_note": order.dispatch_note,
+            "message": msg}
 
 
 @router.get("/send-qrcode")
@@ -958,3 +986,50 @@ def bind_social(payload: dict, user: User = Depends(current_user), db: Session =
         user.bound_qq = nick
     db.commit()
     return {"ok": True, "message": f"{'微信' if kind == 'wechat' else 'QQ'}「{nick}」绑定成功"}
+
+
+# ---------- 上门取件：司机实时位置 ----------
+@router.post("/driver/location")
+def report_driver_location(payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """司机端定时上报经纬度，供就近派单使用。演示系统登录用户均可上报。"""
+    driver_id = payload.get("driver_id")
+    try:
+        lng, lat = float(payload.get("lng")), float(payload.get("lat"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "经纬度格式不正确")
+    if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+        raise HTTPException(400, "经纬度超出范围")
+    driver = db.get(Driver, driver_id) if driver_id else None
+    if not driver:
+        raise HTTPException(404, "司机不存在")
+    driver.lng, driver.lat, driver.last_location_at = lng, lat, bj_now()
+    db.commit()
+    return {"ok": True, "driver_id": driver.id, "name": driver.name,
+            "lng": lng, "lat": lat, "reported_at": driver.last_location_at.strftime("%Y-%m-%d %H:%M:%S")
+            if driver.last_location_at else ""}
+
+
+@router.get("/drivers/locations")
+def drivers_locations(db: Session = Depends(get_db), _: User = Depends(current_user)):
+    """查看所有司机当前位置（演示：地图展示与就近派单验证）。"""
+    rows = db.scalars(select(Driver).order_by(Driver.id)).all()
+    return [{"id": d.id, "name": d.name, "status": d.status,
+             "lng": float(d.lng) if d.lng is not None else None,
+             "lat": float(d.lat) if d.lat is not None else None,
+             "last_location_at": d.last_location_at.strftime("%Y-%m-%d %H:%M:%S") if d.last_location_at else ""}
+            for d in rows]
+
+
+@router.get("/dispatch/rules")
+def dispatch_rules(_: User = Depends(current_user)):
+    """对外说明智能派单规则，前端可展示。"""
+    return {
+        "urgency": {"normal": "普通", "urgent": "加急", "critical": "特急"},
+        "rules": [
+            "急件（加急/特急）+ 同城 80km 内 + 20kg 以下 → 顺丰，保时效",
+            "普通件 / 跨城 / 大件 → 邮政，覆盖广、成本低",
+            "承运商确定后，在空闲司机中按实时位置距发货地由近到远派单",
+            "司机未上报实时位置时，按所属网点城市坐标就近派单",
+        ],
+        "carriers": ["顺丰", "邮政"],
+    }

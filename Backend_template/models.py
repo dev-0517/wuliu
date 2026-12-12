@@ -59,6 +59,10 @@ class Driver(Base):
     license_no: Mapped[str] = mapped_column(String(40), default="")
     status: Mapped[str] = mapped_column(String(20), default="available")  # available/driving/rest
     branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"), nullable=True)
+    # 司机实时位置（上门取件就近派单用），由司机端定时上报
+    lng: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    lat: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    last_location_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Order(Base):
@@ -90,6 +94,11 @@ class Order(Base):
     settlement_status: Mapped[str] = mapped_column(String(20), default="unsettled")  # 担保结算：unsettled/settled/refunded
     pickup_code: Mapped[str] = mapped_column(String(20), default="")  # 驿站/快递柜取件码
     service_type: Mapped[str] = mapped_column(String(30), default="express")  # 寄件服务：express/logistics/errand/intl/coldchain/fresh/bulk/locker/station/cod
+    # 上门取件智能派单：紧急程度 normal/urgent/critical，承运商 顺丰/邮政，派单说明
+    urgency: Mapped[str] = mapped_column(String(10), default="normal")
+    carrier: Mapped[str] = mapped_column(String(20), default="")
+    dispatch_note: Mapped[str] = mapped_column(String(200), default="")
+    pickup_type: Mapped[str] = mapped_column(String(20), default="station")  # station 网点自送 / door 上门取件
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     remark: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

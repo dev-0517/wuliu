@@ -248,7 +248,7 @@ function toastMsg(msg) { toast.value = msg; setTimeout(() => toast.value = '', 2
 const showSend = ref(false)
 const serviceType = ref(String(route.query.service || 'express'))
 const serviceName = String(route.query.service || 'express') === 'logistics' ? '发物流' : '寄快递'
-const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: serviceName, weight_kg: 1 })
+const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: serviceName, weight_kg: 1, pickup_type: 'door', urgency: 'normal' })
 const sending = ref(false)
 const hasCommon = ref(false)
 
@@ -295,7 +295,7 @@ async function submitSend() {
       receiver_address: form.value.receiver_address, goods: form.value.goods, weight_kg: form.value.weight_kg,
     }).then(() => { hasCommon.value = true })
     toastMsg(data.message); showSend.value = false
-    form.value = { receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 }
+    form.value = { receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1, pickup_type: 'door', urgency: 'normal' }
   } catch (e) { toastMsg(e.message) } finally { sending.value = false }
 }
 
@@ -372,6 +372,20 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
         <div class="row"><label>收件地址</label><input v-model="form.receiver_address" placeholder="省市区 详细地址" /></div>
         <div class="row"><label>物品名称</label><input v-model="form.goods" placeholder="如：衣物 / 文件 / 数码产品" /></div>
         <div class="row"><label>重量 (kg)</label><input v-model="form.weight_kg" type="number" step="0.1" min="0.1" /></div>
+        <div class="row"><label>取件方式</label>
+          <div class="seg">
+            <button type="button" :class="{ on: form.pickup_type === 'door' }" @click="form.pickup_type = 'door'">上门取件</button>
+            <button type="button" :class="{ on: form.pickup_type === 'station' }" @click="form.pickup_type = 'station'">网点自送</button>
+          </div>
+        </div>
+        <div class="row"><label>紧急程度</label>
+          <div class="seg">
+            <button type="button" :class="{ on: form.urgency === 'normal' }" @click="form.urgency = 'normal'">普通</button>
+            <button type="button" :class="{ on: form.urgency === 'urgent' }" @click="form.urgency = 'urgent'">加急</button>
+            <button type="button" :class="{ on: form.urgency === 'critical' }" @click="form.urgency = 'critical'">特急</button>
+          </div>
+        </div>
+        <p class="common-tip muted">系统按紧急程度、距离、重量自动选顺丰或邮政，就近派司机上门。</p>
         <button class="primary" :disabled="sending" @click="submitSend">{{ sending ? '提交中…' : '确认下单' }}</button>
         <button class="ghost" @click="showSend = false">取消</button>
       </div>
@@ -409,4 +423,7 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
 .common-tip { font-size: 12px; color: #2563eb; background: #eff6ff; border-radius: 8px; padding: 7px 10px; margin-bottom: 12px; }
 .common-tip.muted { color: #9ca3af; background: #f9fafb; }
 .common-tip button { color: #fff; background: #2563eb; border-radius: 6px; padding: 3px 9px; font-size: 12px; margin-left: 6px; }
+.seg { display: flex; gap: 8px; }
+.seg button { flex: 1; height: 34px; border-radius: 8px; background: #f3f4f6; color: #6b7280; font-size: 13px; }
+.seg button.on { background: #2563eb; color: #fff; }
 </style>

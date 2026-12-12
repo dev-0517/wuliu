@@ -139,6 +139,10 @@ class OrderOut(ORMModel):
     goods: str
     weight_kg: float
     status: str
+    urgency: str = "normal"
+    carrier: str = ""
+    dispatch_note: str = ""
+    pickup_type: str = "station"
     remark: str
     created_at: datetime
     updated_at: datetime

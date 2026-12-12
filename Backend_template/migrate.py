@@ -39,6 +39,15 @@ NEW_COLUMNS = {
         "settlement_status": "VARCHAR(20) DEFAULT 'unsettled'",
         "pickup_code": "VARCHAR(20)",
         "service_type": "VARCHAR(30) DEFAULT 'express'",
+        "urgency": "VARCHAR(10) DEFAULT 'normal'",
+        "carrier": "VARCHAR(20) DEFAULT ''",
+        "dispatch_note": "VARCHAR(200) DEFAULT ''",
+        "pickup_type": "VARCHAR(20) DEFAULT 'station'",
+    },
+    "drivers": {
+        "lng": "DECIMAL(10,6)",
+        "lat": "DECIMAL(10,6)",
+        "last_location_at": "DATETIME",
     },
     "coupons": {
         "source": "VARCHAR(20) DEFAULT 'redeem'",
