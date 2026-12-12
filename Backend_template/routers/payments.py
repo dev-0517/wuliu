@@ -29,12 +29,22 @@ def order_distance_km(order: Order) -> float:
 
 
 def decide_carrier(urgency: str, weight: float, distance_km: float) -> tuple[str, str]:
-    """按紧急程度 + 距离 + 重量选承运商，返回（承运商, 理由）。
-    急件同城小件 → 顺丰保时效；普通/跨城/大件 → 邮政覆盖广成本低。"""
+    """按着急程度 + 距离 + 重量自动分配承运商，返回（承运商, 理由）。
+    三档各自判断，不再一刀切：
+      特急：小件(≤20kg)一律顺丰保时效；超重大件才走邮政；
+      加急：同城(≤150km)且小件走顺丰当日达；跨城/大件走邮政覆盖广；
+      普通：一律邮政，成本优先。
+    """
     label = URGENCY_LABEL.get(urgency, "普通")
-    if urgency in ("urgent", "critical") and distance_km <= 80 and weight <= 20:
-        return "顺丰", f"{label}件 · 同城约{int(distance_km)}km · {weight:g}kg，选顺丰保时效"
-    return "邮政", f"{label}件 · 约{int(distance_km)}km · {weight:g}kg，选邮政覆盖广、成本低"
+    if urgency == "critical":
+        if weight <= 20:
+            return "顺丰", f"特急件 · {weight:g}kg · 约{int(distance_km)}km，时效第一选顺丰"
+        return "邮政", f"特急大件 · {weight:g}kg，顺丰大件受限选邮政"
+    if urgency == "urgent":
+        if distance_km <= 150 and weight <= 20:
+            return "顺丰", f"加急件 · 同城约{int(distance_km)}km · {weight:g}kg，选顺丰当日达"
+        return "邮政", f"加急件 · 约{int(distance_km)}km · {weight:g}kg，跨城/大件选邮政覆盖广"
+    return "邮政", f"普通件 · 约{int(distance_km)}km · {weight:g}kg，成本优先选邮政"
 
 
 def _driver_coord(db: Session, d: Driver) -> tuple[float, float]:
