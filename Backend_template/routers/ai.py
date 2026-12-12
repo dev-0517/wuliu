@@ -245,7 +245,7 @@ def _shopping_profile(db: Session, user: User | None) -> dict:
         "常买商品": top(goods_counter),
         "消费时段": [{"时段": k, "次数": v} for k, v in slot_counter.most_common()],
         "常用收货地": [{"地区": k, "次数": v} for k, v in city_counter.most_common()],
-        "支付方式": [{"方式": "支付宝" if k == "alipay" else k, "次数": v} for k, v in method_counter.items()],
+        "支付方式": [{"方式": {"alipay": "支付宝", "wechat": "微信"}.get(k, k or "其他"), "次数": v} for k, v in method_counter.items()],
         "用券习惯": {
             "用券订单数": coupon_used,
             "用券占比": round(coupon_used / len(valid) * 100, 1) if valid else 0,
