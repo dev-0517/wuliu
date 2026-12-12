@@ -141,8 +141,127 @@ def _overview(db: Session) -> str:
     }, ensure_ascii=False)
 
 
+CATEGORY_RULES = [
+    ("数码电子", ("手机", "电脑", "耳机", "相机", "充电", "智能", "平板", "键盘", "鼠标", "机械臂", "路由器", "手表", "投影")),
+    ("食品生鲜", ("食品", "零食", "饮料", "咖啡", "茶", "水果", "生鲜", "牛奶", "面包", "米", "面", "油")),
+    ("服饰鞋包", ("衣", "鞋", "包", "服", "裤", "帽", "袜")),
+    ("家居日用", ("收纳", "家具", "灯", "杯", "床", "家居", "纸巾", "清洁", "箱", "锁")),
+    ("美妆个护", ("面膜", "护肤", "洗发", "化妆", "口红", "牙膏", "毛巾")),
+    ("文具图书", ("书", "笔", "本", "文具", "笔记", "画")),
+    ("物流服务", ("快递", "寄件", "物流", "货运", "冷链", "配送")),
+]
+
+
+def _category_of(name: str) -> str:
+    for cat, kws in CATEGORY_RULES:
+        if any(k in (name or "") for k in kws):
+            return cat
+    return "其他"
+
+
+def _time_slot(dt) -> str:
+    h = (dt + timedelta(hours=8)).hour
+    if 6 <= h < 11:
+        return "上午"
+    if 11 <= h < 14:
+        return "中午"
+    if 14 <= h < 18:
+        return "下午"
+    if 18 <= h < 22:
+        return "晚上"
+    return "夜间"
+
+
+def _shopping_profile(db: Session, user: User | None) -> dict:
+    """从本人支付/订单记录归纳购物习惯画像。严格只用当前用户数据。"""
+    if not user:
+        return {}
+    pays = db.scalars(
+        select(Payment).where(Payment.user_id == user.id).order_by(Payment.created_at.desc())
+    ).all()
+    if not pays:
+        return {"数据说明": "暂无购物记录，下单并支付后即可生成购物习惯画像"}
+
+    oids = [p.order_id for p in pays if p.order_id]
+    orders = {o.id: o for o in db.scalars(select(Order).where(Order.id.in_(oids))).all()} if oids else {}
+    products = {p.id: p for p in db.scalars(select(Product)).all()}
+
+    valid = [p for p in pays if (p.status or "") in ("paid", "approved")]
+    amounts = [float(p.amount or 0) for p in valid]
+    total = round(sum(amounts), 2)
+    rejected = sum(1 for p in pays if p.status == "rejected")
+
+    goods_counter: Counter = Counter()
+    cat_counter: Counter = Counter()
+    slot_counter: Counter = Counter()
+    city_counter: Counter = Counter()
+    method_counter: Counter = Counter(getattr(p, "method", "") or "其他" for p in valid)
+    coupon_used = 0
+    coupon_off = 0.0
+    weights = []
+    times = []
+    for p in valid:
+        o = orders.get(p.order_id)
+        if not o:
+            continue
+        m = re.search(r"#(\d+)", o.remark or "")
+        prod = products.get(int(m.group(1))) if m else None
+        name = prod.name if prod else (o.goods or "商品")
+        goods_counter[name] += 1
+        cat_counter[_category_of(name)] += 1
+        if o.created_at:
+            slot_counter[_time_slot(o.created_at)] += 1
+            times.append(o.created_at)
+        addr = o.receiver_address or ""
+        cm = re.search(r"([\u4e00-\u9fa5]{2,8}?(?:省|市|自治区))", addr)
+        if cm:
+            city_counter[cm.group(1)] += 1
+        if float(o.coupon_discount or 0) > 0:
+            coupon_used += 1
+            coupon_off += float(o.coupon_discount or 0)
+        if float(o.weight_kg or 0) > 0:
+            weights.append(float(o.weight_kg))
+
+    times.sort()
+    gaps = [(b - a).days for a, b in zip(times, times[1:]) if (b - a).days >= 0]
+    now = datetime.utcnow()
+    recent30 = sum(1 for t in times if t >= now - timedelta(days=30))
+    prev30 = sum(1 for t in times if now - timedelta(days=60) <= t < now - timedelta(days=30))
+
+    def top(counter, n=3):
+        return [{"名称": k, "次数": v} for k, v in counter.most_common(n)]
+
+    return {
+        "样本说明": f"基于本人 {len(pays)} 笔支付记录（有效 {len(valid)} 笔）",
+        "消费金额": {
+            "累计": total,
+            "笔数": len(valid),
+            "平均客单价": round(total / len(valid), 2) if valid else 0,
+            "最高单笔": round(max(amounts), 2) if amounts else 0,
+            "最近30天笔数": recent30,
+            "上个30天笔数": prev30,
+        },
+        "品类偏好": [{"品类": k, "次数": v} for k, v in cat_counter.most_common()],
+        "常买商品": top(goods_counter),
+        "消费时段": [{"时段": k, "次数": v} for k, v in slot_counter.most_common()],
+        "常用收货地": [{"地区": k, "次数": v} for k, v in city_counter.most_common()],
+        "支付方式": [{"方式": "支付宝" if k == "alipay" else k, "次数": v} for k, v in method_counter.items()],
+        "用券习惯": {
+            "用券订单数": coupon_used,
+            "用券占比": round(coupon_used / len(valid) * 100, 1) if valid else 0,
+            "累计抵扣": round(coupon_off, 2),
+        },
+        "复购": {
+            "平均间隔天数": round(sum(gaps) / len(gaps), 1) if gaps else None,
+            "不同商品数": len(goods_counter),
+        },
+        "平均重量kg": round(sum(weights) / len(weights), 2) if weights else 0,
+        "退款驳回笔数": rejected,
+    }
+
+
 def _user_overview(db: Session, user: User | None) -> str:
-    """当前提问用户的个人数据：快递、支付等，让回答能结合本人实际情况。"""
+    """当前提问用户的个人数据：快递、支付、购物习惯画像，让回答能结合本人实际情况。"""
     if not user:
         return "{}"
     phones = {user.username, user.bound_phone} - {""}
@@ -194,12 +313,14 @@ def _user_overview(db: Session, user: User | None) -> str:
         "支付明细": pay_details,
         "待支付订单": pending_pay,
         "最近收货信息": last_addr,
+        "购物习惯画像": _shopping_profile(db, user),
     }, ensure_ascii=False)
 
 
 # ---------------- 意图分流：只注入需要的数据 ----------------
 MINE_WORDS = ("我的", "我有哪些", "我买了", "我花费", "本人", "收货信息",
-              "待支付", "我的快递", "我的支付", "我的订单")
+              "待支付", "我的快递", "我的支付", "我的订单",
+              "购物习惯", "消费习惯", "购买偏好", "买什么东西", "常买", "消费偏好")
 PLATFORM_WORDS = (
     "平台", "系统", "运营", "整体", "全部", "总运单", "支付总额", "总收入", "收入情况",
     "运力", "司机", "车辆", "网点", "商品销售", "销量", "异常运单", "所有商品",
@@ -436,6 +557,10 @@ TOOLS = [
         "description": "查询平台在售商品名称与价格。",
         "parameters": {"type": "object", "properties": {}}}},
     {"type": "function", "function": {
+        "name": "query_my_habits",
+        "description": "分析当前用户自己的购物习惯画像：品类偏好、常买商品、消费时段、客单价、复购周期、用券习惯、常用收货地。仅本人数据。",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
         "name": "query_platform_stats",
         "description": "查询平台整体运营统计（运单、支付、用户、运力汇总）。仅后台账号可用。",
         "parameters": {"type": "object", "properties": {}}}},
@@ -482,6 +607,11 @@ def run_tool(name: str, args: dict, db: Session, user: User | None) -> str:
             rows = db.scalars(select(Product).where(getattr(Product, "active", 1) == 1)).all()
             return json.dumps([{"名称": p.name, "价格": float(p.price or 0)} for p in rows],
                               ensure_ascii=False)
+
+        if name == "query_my_habits":
+            if not user:
+                return "未登录，无法分析购物习惯。"
+            return json.dumps(_shopping_profile(db, user), ensure_ascii=False)
 
         if name == "query_platform_stats":
             if (getattr(user, "account_type", "app") or "app") != "staff":
@@ -614,6 +744,12 @@ def save_message(db: Session, user: User | None, session_id: int | None,
     except Exception:  # noqa: BLE001
         db.rollback()
         return None
+
+
+@router.get("/my-profile")
+def my_shopping_profile(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """当前用户的购物习惯画像（仅本人数据），供 APP 展示与 AI 对话引用。"""
+    return _shopping_profile(db, user)
 
 
 @router.get("/sessions")

@@ -66,6 +66,7 @@ onMounted(async () => {
   markRead()   // 进入 AI 页即视为已读客服回复
   startPoll()
   loadAgentStatus()
+  loadProfile()
   // 实时事件：客服回复/通知到达立即拉取，不必等轮询
   offRealtime = onEvent((p) => {
     if (['agent', 'unread'].includes(p.event)) { pollAgentReplies(); markRead() }
@@ -115,6 +116,8 @@ function startPoll() {
 
 const suggestions = [
   '你好',
+  '分析一下我的购物习惯',
+  '我平时买什么东西最多？',
   '我的快递到哪了？',
   '我有哪些待支付订单？',
   '我的支付记录有哪些？',
@@ -122,6 +125,25 @@ const suggestions = [
   '怎么下单寄快递？',
   '支付方式有哪些？',
 ]
+
+// 购物习惯画像：进页面拉取一次，展示给对话前的速览卡
+const profile = ref(null)
+async function loadProfile() {
+  try { profile.value = await api.get('/ai/my-profile') } catch { profile.value = null }
+}
+
+function profileSummary() {
+  const p = profile.value
+  if (!p) return ''
+  const c = p['消费金额'] || {}
+  const cats = (p['品类偏好'] || []).slice(0, 2).map(x => `${x['品类']}(${x['次数']}次)`).join('、')
+  const slots = (p['消费时段'] || [])[0]
+  const parts = []
+  if (c['笔数']) parts.push(`已购 ${c['笔数']} 笔 · 均 ${c['平均客单价']} 元`)
+  if (cats) parts.push(`偏爱 ${cats}`)
+  if (slots) parts.push(`常在${slots['时段']}下单`)
+  return parts.join(' · ')
+}
 
 function escapeHtml(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -401,6 +423,10 @@ function speak(text) {
         <div class="hello">你好，我是智运小助手 👋</div>
         <div class="sub">会查数据、懂业务知识，还能直接帮你查运单和网点</div>
         <div class="scope-note">回答基于实时数据与业务知识库；个人数据仅显示当前登录账号的订单</div>
+        <div v-if="profileSummary()" class="profile-card" @click="ask('分析一下我的购物习惯')">
+          <div class="profile-title">✦ 你的购物习惯速览 <span>点我让 AI 详细分析 ›</span></div>
+          <div class="profile-line">{{ profileSummary() }}</div>
+        </div>
         <div class="chips">
           <button v-for="s in suggestions" :key="s" class="chip" @click="ask(s)">{{ s }}</button>
           <button v-for="s in customChips" :key="'c'+s" class="chip custom" @click="ask(s)">{{ s }} <i @click.stop="removeChip(s)">×</i></button>
@@ -493,6 +519,14 @@ function speak(text) {
 .hello { font-size: 16px; font-weight: 700; color: #1f2937; }
 .sub { color: #94a3b8; font-size: 12px; margin: 8px 0 6px; }
 .scope-note { color: #b0b7c3; font-size: 11px; line-height: 1.6; margin: 0 0 14px; }
+.profile-card {
+  text-align: left; margin: 0 0 14px; padding: 10px 12px;
+  background: linear-gradient(120deg, #eef2ff, #f5f3ff); border: 1px solid #e0e7ff;
+  border-radius: 12px; cursor: pointer;
+}
+.profile-title { font-size: 12px; font-weight: 700; color: #4f46e5; display: flex; align-items: center; }
+.profile-title span { margin-left: auto; font-size: 10px; font-weight: 400; color: #818cf8; }
+.profile-line { font-size: 11px; color: #64748b; margin-top: 5px; line-height: 1.6; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .chip {
   border: 1px solid #e2e8f0; background: #f8fafc; border-radius: 999px;
