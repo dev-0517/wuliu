@@ -17,6 +17,8 @@ NEW_COLUMNS = {
         "bound_qq": "VARCHAR(80)",
         "points": "INT DEFAULT 0",
         "balance": "DECIMAL(10,2) DEFAULT 0",
+        "common_send": "TEXT",
+        "common_pickup": "TEXT",
     },
     "products": {
         "image": "VARCHAR(300)",

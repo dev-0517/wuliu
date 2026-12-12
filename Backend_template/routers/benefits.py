@@ -11,7 +11,7 @@ import time
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from db import bj_now, get_db
@@ -334,6 +334,22 @@ def track_by_no(no: str, db: Session = Depends(get_db)):
         "tracks": [{"status": t.status, "location": t.location or "",
                     "note": t.note or "", "time": _bj(t.created_at)} for t in rows],
     }
+
+
+@router.get("/benefits/track-by-phone")
+def track_by_phone(phone: str, db: Session = Depends(get_db)):
+    """按手机号查件（取件一键填充）：查收/寄同号的运单，脱敏返回。"""
+    key = (phone or "").strip()
+    if not key:
+        raise HTTPException(400, "请输入手机号")
+    rows = db.scalars(select(Order).where(
+        or_(Order.receiver_phone == key, Order.sender_phone == key)
+    ).order_by(Order.id.desc()).limit(20)).all()
+    return [{"order_no": o.order_no, "status": o.status,
+             "status_label": STATUS_LABEL.get(o.status, o.status),
+             "goods": o.goods, "to": o.receiver_address,
+             "pickup_code": getattr(o, "pickup_code", "") or "",
+             "created_at": _bj(o.created_at)} for o in rows]
 
 
 @router.get("/benefits/services")

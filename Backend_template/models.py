@@ -24,6 +24,8 @@ class User(Base):
     bound_qq: Mapped[str] = mapped_column(String(80), default="")          # 绑定 QQ 昵称
     points: Mapped[int] = mapped_column(Integer, default=0)                # 会员积分（下单/评价获得）
     balance: Mapped[float] = mapped_column(Numeric(10, 2), default=0)      # 账户余额（充值到账，元）
+    common_send: Mapped[str] = mapped_column(Text, default="")             # 常用寄件信息 JSON（一键填充）
+    common_pickup: Mapped[str] = mapped_column(Text, default="")           # 常用取件信息 JSON（一键填充）
 
 
 class Branch(Base):

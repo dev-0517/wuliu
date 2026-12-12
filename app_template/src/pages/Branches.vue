@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 import { geocode, loadAmap } from '../amap'
 import { readLoc } from '../geo'
+import { getCommon, saveCommon } from '../commonInfo'
 import SwitchBar from '../components/SwitchBar.vue'
 
 const groupItems = [
@@ -249,6 +250,24 @@ const serviceType = ref(String(route.query.service || 'express'))
 const serviceName = String(route.query.service || 'express') === 'logistics' ? '发物流' : '寄快递'
 const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: serviceName, weight_kg: 1 })
 const sending = ref(false)
+const hasCommon = ref(false)
+
+// 首次进入先探测是否有常用寄件信息，有则显示"一键填入"
+async function loadCommon() {
+  const c = await getCommon('send')
+  hasCommon.value = !!(c && (c.receiver_name || c.receiver_phone || c.receiver_address))
+}
+function fillCommon() {
+  getCommon('send').then(c => {
+    if (!c) { toastMsg('还没有常用寄件信息，请先填写一次'); return }
+    form.value = {
+      receiver_name: c.receiver_name || '', receiver_phone: c.receiver_phone || '',
+      receiver_address: c.receiver_address || '', goods: c.goods || serviceName,
+      weight_kg: c.weight_kg || 1,
+    }
+    toastMsg('已填入常用寄件信息')
+  })
+}
 async function submitSend() {
   sending.value = true
   try {
@@ -270,6 +289,11 @@ async function submitSend() {
       dest_lng: dest?.lng, dest_lat: dest?.lat,
     }
     const data = await api.post('/mobile/send', payload)
+    // 首次寄件记住收件信息，下次一键填充
+    saveCommon('send', {
+      receiver_name: form.value.receiver_name, receiver_phone: form.value.receiver_phone,
+      receiver_address: form.value.receiver_address, goods: form.value.goods, weight_kg: form.value.weight_kg,
+    }).then(() => { hasCommon.value = true })
     toastMsg(data.message); showSend.value = false
     form.value = { receiver_name: '', receiver_phone: '', receiver_address: '', goods: '', weight_kg: 1 }
   } catch (e) { toastMsg(e.message) } finally { sending.value = false }
@@ -283,6 +307,7 @@ onMounted(async () => {
     setTimeout(() => clearInterval(t), 8000)
   }
   if (route.query.send) showSend.value = true
+  loadCommon()
 })
 onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) })
 </script>
@@ -340,6 +365,8 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
     <div v-if="showSend" class="sheet-mask" @click.self="showSend = false">
       <div class="sheet">
         <h3>寄快递</h3>
+        <p v-if="hasCommon" class="common-tip">已保存过上次寄件信息 <button @click="fillCommon">⚡ 一键填入</button></p>
+        <p v-else class="common-tip muted">首次填写后会自动保存，下次可一键填入</p>
         <div class="row"><label>收件人姓名</label><input v-model="form.receiver_name" placeholder="收件人姓名" /></div>
         <div class="row"><label>收件人电话</label><input v-model="form.receiver_phone" placeholder="收件人电话" maxlength="11" inputmode="numeric" /></div>
         <div class="row"><label>收件地址</label><input v-model="form.receiver_address" placeholder="省市区 详细地址" /></div>
@@ -379,4 +406,7 @@ onBeforeUnmount(() => { if (watchId) navigator.geolocation.clearWatch(watchId) }
 .src-tag.poi { background: #fef3c7; color: #b45309; }
 .src-tag.own { background: #fee2e2; color: #b91c1c; }
 .ghost { width: 100%; height: 40px; border-radius: 20px; background: #f3f4f6; margin-top: 10px; }
+.common-tip { font-size: 12px; color: #2563eb; background: #eff6ff; border-radius: 8px; padding: 7px 10px; margin-bottom: 12px; }
+.common-tip.muted { color: #9ca3af; background: #f9fafb; }
+.common-tip button { color: #fff; background: #2563eb; border-radius: 6px; padding: 3px 9px; font-size: 12px; margin-left: 6px; }
 </style>

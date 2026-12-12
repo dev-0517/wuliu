@@ -850,6 +850,46 @@ def ip_locate(request: Request):
     return {"ok": False}
 
 
+# ---------- 常用信息：寄件/取件 首次填写、后续一键填充 ----------
+def _load_common(raw: str):
+    if not raw:
+        return None
+    try:
+        d = json.loads(raw)
+        return d if isinstance(d, dict) and d else None
+    except (ValueError, TypeError):
+        return None
+
+
+@router.get("/common-info")
+def get_common_info(user: User = Depends(current_user)):
+    """读取当前用户的常用寄件/取件信息（首次为空，前端据此提示填写）。"""
+    return {
+        "send": _load_common(getattr(user, "common_send", "")),
+        "pickup": _load_common(getattr(user, "common_pickup", "")),
+    }
+
+
+@router.post("/common-info")
+def save_common_info(payload: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """保存常用信息：kind=send|pickup，data 为要记住的字段字典。"""
+    kind = str(payload.get("kind", ""))
+    data = payload.get("data")
+    if kind not in ("send", "pickup") or not isinstance(data, dict):
+        raise HTTPException(400, "kind 需为 send 或 pickup，data 需为对象")
+    # 只保留非空字段，避免把空值覆盖进常用信息
+    clean = {k: v for k, v in data.items() if v not in (None, "")}
+    raw = json.dumps(clean, ensure_ascii=False)
+    if len(raw) > 8000:
+        raise HTTPException(413, "常用信息过大")
+    if kind == "send":
+        user.common_send = raw
+    else:
+        user.common_pickup = raw
+    db.commit()
+    return {"ok": True, "kind": kind, "data": clean}
+
+
 # ---------- 个人资料：头像 / 昵称 / 绑定 ----------
 def _mask_phone(p: str) -> str:
     return f"{p[:3]}****{p[7:]}" if len(p) == 11 else p

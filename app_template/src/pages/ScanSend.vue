@@ -5,6 +5,7 @@ import jsQR from 'jsqr'
 import api from '../api'
 import { geocode } from '../amap'
 import { readLoc } from '../geo'
+import { getCommon, saveCommon } from '../commonInfo'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +15,20 @@ const msg = ref('')
 const form = ref({ receiver_name: '', receiver_phone: '', receiver_address: '', goods: '个人寄件', weight_kg: 1 })
 const order = ref(null)
 const manual = ref('')
+const hasCommon = ref(false)
+
+function fillCommon() {
+  getCommon('send').then(c => {
+    if (!c) { toast('还没有常用寄件信息，请先在网点寄件页填写一次'); return }
+    form.value = {
+      receiver_name: c.receiver_name || '', receiver_phone: c.receiver_phone || '',
+      receiver_address: c.receiver_address || '', goods: c.goods || '个人寄件',
+      weight_kg: c.weight_kg || 1,
+    }
+    state.value = 'ready'
+    toast('已填入常用寄件信息')
+  })
+}
 
 const scanning = ref(false)
 const scanErr = ref('')
@@ -140,6 +155,10 @@ async function submit() {
       origin_lng: loc.lng, origin_lat: loc.lat,
       dest_lng: dest?.lng, dest_lat: dest?.lat,
     })
+    saveCommon('send', {
+      receiver_name: form.value.receiver_name, receiver_phone: form.value.receiver_phone,
+      receiver_address: form.value.receiver_address, goods: form.value.goods, weight_kg: form.value.weight_kg,
+    }).then(() => { hasCommon.value = true })
     order.value = data
     state.value = 'success'
   } catch (e) { state.value = 'ready'; toast(e.message || '下单失败') }
@@ -160,6 +179,9 @@ async function generate() {
 }
 
 onMounted(() => {
+  getCommon('send').then(c => {
+    hasCommon.value = !!(c && (c.receiver_name || c.receiver_phone || c.receiver_address))
+  })
   if (route.query.d) applyParsed(parseQr(`${location.origin}/app/#/scan-send?d=${route.query.d}`))
 })
 onBeforeUnmount(() => { closeScanner(); if (genUrl.value) URL.revokeObjectURL(genUrl.value) })
@@ -199,6 +221,7 @@ onBeforeUnmount(() => { closeScanner(); if (genUrl.value) URL.revokeObjectURL(ge
           <textarea v-model="manual" class="inp" rows="2" placeholder="粘贴寄件码链接或内容"></textarea>
           <button class="m-btn" @click="parseManual">解析并填写</button>
           <button class="link" @click="state = 'ready'">没有寄件码？手动填写收件信息 ›</button>
+          <button v-if="hasCommon" class="common-fill" @click="fillCommon">⚡ 一键填入上次寄件信息</button>
         </div>
 
         <div v-else class="card box">
@@ -265,5 +288,6 @@ h2 { font-size: 18px; margin: 0 0 8px; }
 .m-btn.ghost { background: #f3f4f6; color: #475569; border: none; }
 .m-btn:disabled { opacity: .6; }
 .link { background: none; border: none; color: #2563eb; font-size: 13px; margin-top: 14px; cursor: pointer; }
+.common-fill { display: block; width: 100%; margin-top: 10px; padding: 10px; border-radius: 9px; background: #eff6ff; color: #2563eb; font-size: 13px; }
 .toast { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); background: rgba(15,23,42,.88); color: #fff; padding: 9px 16px; border-radius: 20px; font-size: 13px; z-index: 99; max-width: 88%; text-align: center; }
 </style>
