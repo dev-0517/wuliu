@@ -14,6 +14,7 @@ import MyOrders from './pages/MyOrders.vue'
 import OrderDetail from './pages/OrderDetail.vue'
 import OrderMap from './pages/OrderMap.vue'
 import ScanConfirm from './pages/ScanConfirm.vue'
+import ScanSend from './pages/ScanSend.vue'
 import Notifications from './pages/Notifications.vue'
 import Points from './pages/Points.vue'
 import Cart from './pages/Cart.vue'
@@ -29,6 +30,7 @@ const router = createRouter({
   routes: [
     { path: '/login', component: Login },
     { path: '/scan-confirm', component: ScanConfirm },
+    { path: '/scan-send', component: ScanSend },
     { path: '/', component: Home },
     { path: '/order/:id', component: OrderDetail },
     { path: '/order/:id/map', component: OrderMap },

@@ -1,4 +1,7 @@
+import base64
+import io
 import json
+import os
 import uuid
 from pathlib import Path
 import alipay_sandbox as ali
@@ -7,10 +10,11 @@ import random
 import re
 import time
 from datetime import datetime, timedelta
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
+import qrcode
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -536,6 +540,27 @@ def send_parcel(payload: dict, user: User = Depends(current_user), db: Session =
     )
     return {"ok": True, "order_id": order.id, "order_no": order.order_no,
             "message": "寄件下单成功，等待网点揽收"}
+
+
+@router.get("/send-qrcode")
+def send_qrcode(receiver_name: str = "", receiver_phone: str = "", receiver_address: str = "",
+                goods: str = "个人寄件", weight_kg: float = 1.0, request: Request = None):
+    """生成寄件码：内容为 APP「扫码寄件」可识别的链接，扫码后自动带出收件信息。"""
+    payload = {
+        "receiver_name": receiver_name[:40], "receiver_phone": receiver_phone[:20],
+        "receiver_address": receiver_address[:120], "goods": (goods or "个人寄件")[:60],
+        "weight_kg": weight_kg,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+    data = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    base = (os.getenv("PUBLIC_BASE_URL") or (str(request.base_url) if request else None)
+            or "https://120.55.102.191").rstrip("/")
+    url = f"{base}/app/#/scan-send?d={data}"
+    img = qrcode.make(url)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
 
 
 # ---------- 附近网点 ----------

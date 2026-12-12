@@ -111,7 +111,7 @@ function chooseCity(c) {
 function send(service) {
   router.push(`/branches?send=1&service=${service}`)
 }
-function scan() { router.push('/scan-confirm') }
+function scan() { router.push('/scan-send') }
 
 async function load() {
   try { orders.value = await api.get('/mobile/my-orders') }
